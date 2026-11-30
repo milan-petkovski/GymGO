@@ -1,107 +1,201 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, TouchableOpacity, Dimensions, ActivityIndicator, Alert, BackHandler, StatusBar, ScrollView, Animated } from 'react-native';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  useWindowDimensions,
+  ActivityIndicator,
+  StatusBar,
+  ScrollView,
+  Animated,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Video, ResizeMode } from 'expo-av';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import * as ScreenCapture from 'expo-screen-capture';
-import { X, ShieldCheck, ListMusic, ChevronRight, Play, Pause, Trophy, PartyPopper } from 'lucide-react-native';
+import {
+  X,
+  ShieldCheck,
+  ListMusic,
+  Play,
+  Trophy,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react-native';
 import { supabase } from '../supabaseClient';
 
-const { width, height } = Dimensions.get('window');
+function getDirectLink(url) {
+  if (!url) return null;
+  if (url.includes('drive.google.com')) {
+    const fileId = url.split('/d/')[1]?.split('/')[0] || url.split('id=')[1]?.split('&')[0];
+    if (fileId) return `https://drive.google.com/uc?export=download&id=${fileId}`;
+  }
+  return url;
+}
+
+function formatSeconds(secs) {
+  const total = Math.max(0, Math.floor(Number(secs) || 0));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
 
 export default function VideoPlayerScreen({ navigation, route }) {
-  const { program } = route.params;
+  const { program } = route.params || {};
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [status, setStatus] = useState({});
   const [playlist, setPlaylist] = useState([]);
+  const [loadingPlaylist, setLoadingPlaylist] = useState(true);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showEpisodes, setShowEpisodes] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [countdown, setCountdown] = useState(null);
-  const videoRef = useRef(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playerStatus, setPlayerStatus] = useState('loading');
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+
   const countdownTimer = useRef(null);
+  const durationRef = useRef(0);
   const successAnim = useRef(new Animated.Value(0)).current;
-  const successScale = useRef(new Animated.Value(0.8)).current;
+  const successScale = useRef(new Animated.Value(0.85)).current;
+
+  useEffect(() => {
+    fetchPlaylist();
+
+    const enableProtection = async () => {
+      try {
+        await ScreenCapture.preventScreenCaptureAsync();
+      } catch {}
+    };
+    enableProtection();
+
+    return () => {
+      if (countdownTimer.current) clearInterval(countdownTimer.current);
+      ScreenCapture.allowScreenCaptureAsync().catch(() => {});
+    };
+  }, [program?.id]);
+
+  const fetchPlaylist = async () => {
+    setLoadingPlaylist(true);
+    try {
+      if (program?.id) {
+        const { data, error } = await supabase
+          .from('program_videos')
+          .select('*')
+          .eq('program_id', program.id)
+          .order('order_index', { ascending: true });
+
+        if (!error && data && data.length > 0) {
+          setPlaylist(data);
+          setLoadingPlaylist(false);
+          return;
+        }
+      }
+
+      if (program?.video_url) {
+        setPlaylist([
+          {
+            id: program.id || 'single',
+            title: program.title || program.name || 'Course Session',
+            video_url: program.video_url,
+          },
+        ]);
+      } else {
+        setPlaylist([]);
+      }
+    } catch {
+      setPlaylist(
+        program?.video_url
+          ? [
+              {
+                id: program.id || 'single',
+                title: program.title || 'Course Session',
+                video_url: program.video_url,
+              },
+            ]
+          : []
+      );
+    } finally {
+      setLoadingPlaylist(false);
+    }
+  };
+
+  const currentVideo = playlist[currentIndex] || null;
+  const videoUri = getDirectLink(currentVideo?.video_url || program?.video_url);
+
+  const player = useVideoPlayer(videoUri || null, (p) => {
+    p.loop = false;
+    p.timeUpdateEventInterval = 0.5;
+    if (videoUri) {
+      p.play();
+    }
+  });
+
+  useEffect(() => {
+    if (!player) return;
+
+    const statusSub = player.addListener('statusChange', ({ status }) => {
+      setPlayerStatus(status);
+      if (player.duration > 0 && Math.abs(player.duration - durationRef.current) > 0.1) {
+        durationRef.current = player.duration;
+        setDuration(player.duration);
+      }
+    });
+
+    const playingSub = player.addListener('playingChange', ({ isPlaying: nowPlaying }) => {
+      setIsPlaying(nowPlaying);
+    });
+
+    const timeSub = player.addListener('timeUpdate', ({ currentTime: ct }) => {
+      setCurrentTime(ct || 0);
+      if (player.duration > 0 && Math.abs(player.duration - durationRef.current) > 0.1) {
+        durationRef.current = player.duration;
+        setDuration(player.duration);
+      }
+    });
+
+    const endSub = player.addListener('playToEnd', () => {
+      if (currentIndex < playlist.length - 1) {
+        startCountdown();
+      } else {
+        setShowSuccess(true);
+      }
+    });
+
+    return () => {
+      statusSub.remove();
+      playingSub.remove();
+      timeSub.remove();
+      endSub.remove();
+    };
+  }, [player, currentIndex, playlist.length]);
 
   useEffect(() => {
     if (showSuccess) {
       Animated.parallel([
         Animated.timing(successAnim, {
           toValue: 1,
-          duration: 800,
+          duration: 600,
           useNativeDriver: true,
         }),
         Animated.spring(successScale, {
           toValue: 1,
-          friction: 4,
+          friction: 5,
           useNativeDriver: true,
-        })
+        }),
       ]).start();
     }
-  }, [showSuccess]);
-
-  useEffect(() => {
-    if (program && program.id) {
-      fetchPlaylist();
-    } else {
-      console.log('No program ID found in route params');
-    }
-    const enableProtection = async () => {
-      try {
-        await ScreenCapture.preventScreenCaptureAsync();
-      } catch (e) {
-        console.error('Failed to enable screen capture protection:', e);
-      }
-    };
-    enableProtection();
-    return () => ScreenCapture.allowScreenCaptureAsync();
-  }, [program?.id]);
-
-  const fetchPlaylist = async () => {
-    try {
-      const { data, error } = await supabase
-        .from('program_videos')
-        .select('*')
-        .eq('program_id', program.id)
-        .order('order_index', { ascending: true });
-      
-      if (error) throw error;
-
-      if (data && data.length > 0) {
-        setPlaylist(data);
-      } else {
-        setPlaylist([{
-          id: program.id,
-          title: program.title || program.name || 'Main Session',
-          video_url: program.video_url || program.image_url
-        }]);
-      }
-    } catch (e) {
-      setPlaylist([{
-        id: program.id,
-        title: program.title || program.name || 'Main Session',
-        video_url: program.video_url || program.image_url
-      }]);
-    }
-  };
-
-  useEffect(() => {
-    if (status.didJustFinish) {
-      if (currentIndex < playlist.length - 1) {
-        startCountdown();
-      } else {
-        setShowSuccess(true);
-      }
-    }
-  }, [status.didJustFinish]);
+  }, [showSuccess, successAnim, successScale]);
 
   const startCountdown = () => {
     setCountdown(5);
     if (countdownTimer.current) clearInterval(countdownTimer.current);
     countdownTimer.current = setInterval(() => {
-      setCountdown(prev => {
+      setCountdown((prev) => {
         if (prev <= 1) {
           clearInterval(countdownTimer.current);
-          playNext();
+          countdownTimer.current = null;
+          setCurrentIndex((idx) => Math.min(idx + 1, playlist.length - 1));
           return null;
         }
         return prev - 1;
@@ -115,251 +209,366 @@ export default function VideoPlayerScreen({ navigation, route }) {
       countdownTimer.current = null;
     }
     if (currentIndex < playlist.length - 1) {
-      setCurrentIndex(prev => prev + 1);
+      setCurrentIndex((prev) => prev + 1);
       setCountdown(null);
     }
   };
 
-  useEffect(() => {
-    if (status.isLoaded && !status.isPlaying && playlist.length > 0) {
-      videoRef.current?.playAsync();
-    }
-  }, [status.isLoaded, currentIndex]);
-
   const selectVideo = (index) => {
-    if (videoRef.current) {
-      videoRef.current.stopAsync();
-    }
+    try {
+      player?.pause();
+    } catch {}
+    setCurrentTime(0);
+    durationRef.current = 0;
+    setDuration(0);
     setCurrentIndex(index);
     setShowEpisodes(false);
     setCountdown(null);
-    if (countdownTimer.current) clearInterval(countdownTimer.current);
-  };
-
-  const getDirectLink = (url) => {
-    if (!url) return null;
-    if (url.includes('drive.google.com')) {
-      const fileId = url.split('/d/')[1]?.split('/')[0] || url.split('id=')[1]?.split('&')[0];
-      if (fileId) return `https://drive.google.com/uc?export=download&id=${fileId}`;
+    if (countdownTimer.current) {
+      clearInterval(countdownTimer.current);
+      countdownTimer.current = null;
     }
-    return url;
   };
 
-  const formatTime = (millis) => {
-    if (!millis) return '00:00';
-    const minutes = Math.floor(millis / 60000);
-    const seconds = ((millis % 60000) / 1000).toFixed(0);
-    return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+  const togglePlayPause = () => {
+    if (!player) return;
+    if (isPlaying) {
+      player.pause();
+    } else {
+      player.play();
+    }
   };
 
-  const progress = status.positionMillis / status.durationMillis || 0;
-  const currentVideo = playlist[currentIndex] || {};
-  const videoUri = getDirectLink(currentVideo?.video_url || program.video_url || program.image_url);
+  const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+
+  if (!loadingPlaylist && !videoUri) {
+    return (
+      <View className="flex-1 bg-[#0A0A0A] items-center justify-center px-8">
+        <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+        <View className="bg-[#FF5722]/10 p-6 rounded-full mb-6 border border-[#FF5722]/20">
+          <AlertCircle color="#FF5722" size={48} />
+        </View>
+        <Text className="text-white text-2xl font-black text-center mb-2">
+          Course Video Pending Upload
+        </Text>
+        <Text className="text-white/50 text-center font-medium leading-6 mb-10">
+          The coach is currently finalizing HD video episodes for {program?.title || 'this course'}. Check back shortly or explore another module.
+        </Text>
+        <TouchableOpacity activeOpacity={0.85}
+          onPress={() => navigation.goBack()}
+          className="bg-[#FF5722] px-10 py-4 rounded-[24px]"
+        >
+          <Text className="text-white font-black uppercase tracking-widest text-xs">
+            Return to Course
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   return (
     <View className="flex-1 bg-black">
       <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
-      
-      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}>
-        {!status.isLoaded && (
-          <View style={{ position: 'absolute', zIndex: 5, width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' }}>
+
+      <View
+        style={{
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: '#000',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        {(loadingPlaylist || playerStatus === 'loading') && (
+          <View
+            style={{
+              position: 'absolute',
+              zIndex: 5,
+              width: '100%',
+              height: '100%',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(0,0,0,0.6)',
+            }}
+          >
             <ActivityIndicator color="#FF5722" size="large" />
           </View>
         )}
-        <Video
-          key={`video-player-${currentIndex}`}
-          ref={videoRef}
-          style={{ width: width, height: height }}
-          source={{ uri: videoUri }}
-          useNativeControls={false}
-          shouldPlay={true}
-          resizeMode={ResizeMode.COVER}
-          progressUpdateIntervalMillis={100}
-          onPlaybackStatusUpdate={status => setStatus(() => status)}
-          onError={(e) => {}}
-        />
+
+        {videoUri && (
+          <VideoView
+            player={player}
+            style={{ width, height }}
+            nativeControls={false}
+            contentFit="cover"
+            surfaceType="textureView"
+          />
+        )}
       </View>
 
-      {/* SUCCESS VICTORY OVERLAY */}
       {showSuccess && (
-        <View 
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 200, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 200,
+            backgroundColor: '#0A0A0A',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
         >
-          <Animated.View 
-            style={{ 
-              opacity: successAnim, 
+          <Animated.View
+            style={{
+              opacity: successAnim,
               transform: [{ scale: successScale }],
               alignItems: 'center',
-              paddingHorizontal: 40
+              paddingHorizontal: 36,
             }}
           >
-            <View className="bg-[#FF5722]/10 h-32 w-32 rounded-full items-center justify-center mb-8 border border-[#FF5722]/20">
-              <Trophy color="#FF5722" size={60} />
-            </View>
-            
-            <View className="flex-row items-center mb-4">
-              <PartyPopper color="#FF5722" size={20} />
-              <Text className="text-[#FF5722] font-black text-xs uppercase tracking-[4px] mx-3">Mission Accomplished</Text>
-              <PartyPopper color="#FF5722" size={20} />
+            <View className="bg-[#FF5722]/15 h-28 w-28 rounded-full items-center justify-center mb-8 border border-[#FF5722]/30">
+              <Trophy color="#FF5722" size={56} />
             </View>
 
-            <Text className="text-white text-4xl font-black text-center tracking-tighter mb-4">Workout Complete!</Text>
-            <Text className="text-white/40 text-center font-medium leading-6 mb-16">
-              Congratulations! You have successfully completed all sessions of this program. Your progress has been recorded.
+            <View className="flex-row items-center mb-3">
+              <CheckCircle2 color="#22C55E" size={18} />
+              <Text className="text-green-400 font-black text-xs uppercase tracking-[3px] ml-2">
+                Course Module Complete
+              </Text>
+            </View>
+
+            <Text className="text-white text-4xl font-black text-center tracking-tighter mb-4">
+              Session Finished!
+            </Text>
+            <Text className="text-white/50 text-center font-medium leading-6 mb-12">
+              You have completed all episodes in {program?.title || 'this program'}. Great discipline!
             </Text>
 
-            <TouchableOpacity 
+            <TouchableOpacity activeOpacity={0.85} 
               onPress={() => navigation.goBack()}
-              className="bg-[#FF5722] px-12 py-5 rounded-[24px] shadow-2xl shadow-[#FF5722]/40 w-full items-center"
+              className="bg-[#FF5722] px-12 py-5 rounded-[24px] w-full items-center"
             >
-              <Text className="text-white font-black uppercase tracking-[3px] text-xs">Finish Workout</Text>
+              <Text className="text-white font-black uppercase tracking-[3px] text-xs">
+                Back to Trainer Profile
+              </Text>
             </TouchableOpacity>
           </Animated.View>
         </View>
       )}
 
-      {/* HEADER */}
       {!showEpisodes && countdown === null && !showSuccess && (
-        <View 
+        <View
           style={{ paddingTop: insets.top + 10, zIndex: 50 }}
           className="absolute top-0 left-0 right-0 px-6 flex-row items-center justify-between"
         >
-          <TouchableOpacity 
+          <TouchableOpacity activeOpacity={0.85}
             onPress={() => navigation.goBack()}
-            className="bg-black/60 h-10 w-10 rounded-xl items-center justify-center border border-white/10"
+            className="bg-black/60 h-11 w-11 rounded-2xl items-center justify-center border border-white/10"
           >
             <X color="white" size={20} />
           </TouchableOpacity>
-          
-          <View className="flex-row items-center bg-black/60 h-10 px-4 rounded-xl border border-white/10">
+
+          <View className="flex-row items-center bg-black/60 h-11 px-4 rounded-2xl border border-white/10">
             <ShieldCheck color="#22C55E" size={14} />
-            <Text className="text-white font-black text-[9px] ml-2 uppercase tracking-[1.5px]">Secure View</Text>
+            <Text className="text-white font-black text-[9px] ml-2 uppercase tracking-[1.5px]">
+              Protected Stream
+            </Text>
           </View>
         </View>
       )}
 
-      {/* CENTRAL TAP OVERLAY */}
       {!showEpisodes && countdown === null && !showSuccess && (
-        <TouchableOpacity 
-          activeOpacity={1}
+        <TouchableOpacity activeOpacity={1}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10 }}
-          onPress={() => {
-            if (status.isPlaying) videoRef.current?.pauseAsync();
-            else videoRef.current?.playAsync();
-          }}
+          onPress={togglePlayPause}
         >
-          {!status.isPlaying && status.isLoaded && (
+          {!isPlaying && playerStatus === 'readyToPlay' && (
             <View className="flex-1 items-center justify-center">
-              <View className="bg-black/40 h-24 w-24 rounded-full items-center justify-center border border-white/10">
-                <Play color="white" size={48} fill="white" />
+              <View className="bg-black/50 h-24 w-24 rounded-full items-center justify-center border border-white/15">
+                <Play color="white" size={44} fill="white" />
               </View>
             </View>
           )}
         </TouchableOpacity>
       )}
 
-      {/* COUNTDOWN */}
       {countdown !== null && (
-        <View 
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' }}
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 100,
+            backgroundColor: '#000',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
         >
-          <Text className="text-white/40 font-black text-sm uppercase tracking-[6px] mb-6">Next Episode In</Text>
-          <Text className="text-white text-[120px] font-black mb-10 leading-[120px]">{countdown}</Text>
-          <Text className="text-white font-black text-2xl mb-16 px-10 text-center tracking-tight" numberOfLines={2}>
+          <Text className="text-white/40 font-black text-xs uppercase tracking-[5px] mb-5">
+            Next Episode In
+          </Text>
+          <Text className="text-white text-[110px] font-black mb-8 leading-[115px]">{countdown}</Text>
+          <Text
+            className="text-white font-black text-2xl mb-14 px-10 text-center tracking-tight"
+            numberOfLines={2}
+          >
             {playlist[currentIndex + 1]?.title}
           </Text>
-          <TouchableOpacity 
+          <TouchableOpacity activeOpacity={0.85}
             onPress={playNext}
-            className="bg-[#FF5722] px-12 py-6 rounded-[32px] shadow-2xl shadow-[#FF5722]/40"
+            className="bg-[#FF5722] px-12 py-5 rounded-[28px]"
           >
             <Text className="text-white font-black uppercase tracking-[3px] text-xs">Play Now</Text>
           </TouchableOpacity>
         </View>
       )}
 
-      {/* EPISODES DRAWER */}
       {showEpisodes && (
-        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 150, backgroundColor: '#000' }}>
-          <View style={{ paddingTop: insets.top + 20 }} className="px-6 flex-row items-center justify-between mb-8">
-            <View className="flex-row items-center">
-              <TouchableOpacity onPress={() => setShowEpisodes(false)} className="bg-white/5 h-10 w-10 rounded-xl border border-white/10 items-center justify-center">
+        <View
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 150,
+            backgroundColor: '#0A0A0A',
+          }}
+        >
+          <View
+            style={{ paddingTop: insets.top + 20 }}
+            className="px-6 flex-row items-center justify-between mb-6"
+          >
+            <View className="flex-row items-center flex-1 mr-2">
+              <TouchableOpacity activeOpacity={0.85} 
+                onPress={() => setShowEpisodes(false)}
+                className="bg-white/10 h-11 w-11 rounded-2xl border border-white/10 items-center justify-center shrink-0"
+              >
                 <X color="white" size={18} />
               </TouchableOpacity>
-              <Text className="text-white font-black text-xl ml-5 tracking-tight">Episodes</Text>
+              <Text className="text-white font-black text-xl ml-4 tracking-tight flex-1" numberOfLines={1}>
+                Course Episodes
+              </Text>
             </View>
-            <View className="bg-white/5 h-10 px-4 rounded-xl border border-white/10 flex-row items-center">
+            <View className="bg-white/5 h-10 px-4 rounded-xl border border-white/10 flex-row items-center shrink-0">
               <ShieldCheck color="#22C55E" size={14} />
-              <Text className="text-white font-black text-[9px] ml-2 uppercase tracking-[1.5px]">Secure View</Text>
+              <Text className="text-white font-black text-[9px] ml-2 uppercase tracking-[1.5px]">
+                {playlist.length} Modules
+              </Text>
             </View>
           </View>
+
           <ScrollView className="flex-1" showsVerticalScrollIndicator={false}>
             {playlist.map((item, index) => (
-              <TouchableOpacity key={item.id} onPress={() => selectVideo(index)} style={{ width: '100%', borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.03)' }} className={`flex-row items-center p-6 ${index === currentIndex ? 'bg-white/[0.03]' : 'bg-transparent'}`}>
-                {index === currentIndex && <View className="absolute left-0 top-0 bottom-0 w-1 bg-[#FF5722]" />}
-                <View className={`w-9 h-9 rounded-full items-center justify-center mr-4 ${index === currentIndex ? 'bg-[#FF5722]' : 'bg-white/5'}`}>
-                  {index === currentIndex ? <Play color="white" size={20} fill="white" /> : <Text className="text-white/30 font-black text-sm">{index + 1}</Text>}
+              <TouchableOpacity activeOpacity={0.85}
+                key={item.id || index}
+                onPress={() => selectVideo(index)}
+                style={{
+                  width: '100%',
+                  borderBottomWidth: 1,
+                  borderBottomColor: 'rgba(255,255,255,0.05)',
+                }}
+                className={`flex-row items-center p-6 ${
+                  index === currentIndex ? 'bg-white/[0.05]' : 'bg-transparent'
+                }`}
+              >
+                {index === currentIndex && (
+                  <View className="absolute left-0 top-0 bottom-0 w-1 bg-[#FF5722]" />
+                )}
+                <View
+                  className={`w-10 h-10 rounded-full items-center justify-center mr-4 ${
+                    index === currentIndex ? 'bg-[#FF5722]' : 'bg-white/10'
+                  }`}
+                >
+                  {index === currentIndex ? (
+                    <Play color="white" size={18} fill="white" />
+                  ) : (
+                    <Text className="text-white/50 font-black text-sm">{index + 1}</Text>
+                  )}
                 </View>
                 <View className="flex-1">
-                  <Text className={`font-black text-base ${index === currentIndex ? 'text-[#FF5722]' : 'text-white'}`} numberOfLines={1}>{item.title}</Text>
-                  <Text className="text-white/20 text-[9px] uppercase font-black tracking-[3px] mt-1.5">Episode {index + 1}</Text>
+                  <Text
+                    className={`font-black text-base leading-tight ${
+                      index === currentIndex ? 'text-[#FF5722]' : 'text-white'
+                    }`}
+                    numberOfLines={2}
+                  >
+                    {item.title}
+                  </Text>
+                  <Text className="text-white/30 text-[10px] uppercase font-bold tracking-[2px] mt-1">
+                    Episode {index + 1}
+                  </Text>
                 </View>
-                {index === currentIndex && <View><View className="w-3 h-3 rounded-full bg-[#FF5722] animate-pulse" /></View>}
               </TouchableOpacity>
             ))}
-            <View style={{ height: 150 }} />
+            <View style={{ height: 120 }} />
           </ScrollView>
         </View>
       )}
 
-      {/* BOTTOM INFO & PROGRESS */}
-      <View 
+      <View
         className="absolute bottom-0 left-0 right-0"
-        style={{ paddingBottom: insets.bottom + 20, zIndex: 40, alignItems: 'center' }}
+        style={{ paddingBottom: Math.max(insets.bottom, 16) + 12, zIndex: 40, alignItems: 'center' }}
       >
         <View style={{ width: width - 48 }}>
-          {/* ZEN PROGRESS BAR */}
           {!showEpisodes && countdown === null && !showSuccess && (
-            <View className="mb-6">
+            <View className="mb-5">
               <View className="flex-row justify-between items-center mb-2 px-1">
-                <Text className="text-white/40 text-[9px] font-black uppercase tracking-widest">{formatTime(status.positionMillis)}</Text>
-                <Text className="text-white/40 text-[9px] font-black uppercase tracking-widest">{formatTime(status.durationMillis)}</Text>
+                <Text className="text-white/60 text-[10px] font-black uppercase tracking-widest">
+                  {formatSeconds(currentTime)}
+                </Text>
+                <Text className="text-white/60 text-[10px] font-black uppercase tracking-widest">
+                  {formatSeconds(duration)}
+                </Text>
               </View>
-              <TouchableOpacity 
-                activeOpacity={1}
+              <TouchableOpacity activeOpacity={0.85}
+                
                 onPress={(event) => {
                   const { locationX } = event.nativeEvent;
                   const barWidth = width - 48;
                   const seekPercentage = Math.max(0, Math.min(1, locationX / barWidth));
-                  const seekPosition = seekPercentage * status.durationMillis;
-                  if (videoRef.current && status.isLoaded) videoRef.current.setPositionAsync(seekPosition);
+                  if (player && duration > 0) {
+                    player.currentTime = seekPercentage * duration;
+                  }
                 }}
-                className="h-16 justify-center -my-8"
+                className="h-12 justify-center -my-4"
               >
-                <View className="h-1 bg-white/10 rounded-full overflow-hidden">
+                <View className="h-1.5 bg-white/20 rounded-full overflow-hidden">
                   <View style={{ width: `${progress * 100}%` }} className="h-full bg-[#FF5722]" />
                 </View>
               </TouchableOpacity>
             </View>
           )}
 
-          {/* SYMMETRIC BOTTOM PILL */}
-          <View className="flex-row items-center justify-between bg-black/40 px-2 py-2 rounded-[28px] border border-white/5">
-            <View className="flex-1 py-1 ml-2">
-              <Text className="text-white text-[11px] font-black tracking-widest uppercase" numberOfLines={1}>
-                {currentVideo?.title || program.title}
+          <View className="flex-row items-center justify-between bg-black/60 px-4 py-3 rounded-[28px] border border-white/10">
+            <View className="flex-1 mr-3">
+              <Text
+                className="text-white text-xs font-black tracking-wider uppercase"
+                numberOfLines={1}
+              >
+                {currentVideo?.title || program?.title || 'Course Session'}
               </Text>
               <View className="flex-row items-center mt-1">
-                <View className="w-1 h-1 rounded-full bg-[#FF5722] mr-2" />
-                <Text className="text-white/40 font-bold text-[8px] uppercase tracking-widest">
-                  {playlist.length > 1 ? `EPISODE ${currentIndex + 1} / ${playlist.length}` : 'SINGLE SESSION'}
+                <View className="w-1.5 h-1.5 rounded-full bg-[#FF5722] mr-2" />
+                <Text className="text-white/50 font-bold text-[9px] uppercase tracking-widest">
+                  {playlist.length > 1
+                    ? `EPISODE ${currentIndex + 1} OF ${playlist.length}`
+                    : 'FULL COURSE MODULE'}
                 </Text>
               </View>
             </View>
-            
+
             {playlist.length > 1 && (
-              <TouchableOpacity 
+              <TouchableOpacity activeOpacity={0.85}
                 onPress={() => setShowEpisodes(true)}
-                className="bg-[#FF5722] w-10 h-10 rounded-full items-center justify-center shadow-xl shadow-[#FF5722]/30"
+                className="bg-[#FF5722] w-11 h-11 rounded-full items-center justify-center"
               >
                 <ListMusic color="white" size={18} />
               </TouchableOpacity>

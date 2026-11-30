@@ -1,0 +1,87 @@
+const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
+
+const REQUIRED_PERMISSIONS = [
+  'android.permission.POST_NOTIFICATIONS',
+  'android.permission.health.READ_STEPS',
+  'android.permission.health.READ_ACTIVE_CALORIES_BURNED',
+  'android.permission.health.READ_DISTANCE',
+];
+
+module.exports = function withHealthConnectManifest(config) {
+  return withAndroidManifest(config, (modConfig) => {
+    const manifest = modConfig.modResults.manifest;
+
+    // 1. Ensure permissions
+    manifest['uses-permission'] = manifest['uses-permission'] || [];
+    for (const perm of REQUIRED_PERMISSIONS) {
+      const exists = manifest['uses-permission'].some(
+        (item) => item?.$?.['android:name'] === perm
+      );
+      if (!exists) {
+        manifest['uses-permission'].push({ $: { 'android:name': perm } });
+      }
+    }
+
+    // 2. Ensure Health Connect package query visibility
+    manifest.queries = manifest.queries || [{ package: [] }];
+    const queriesBlock = manifest.queries[0];
+    queriesBlock.package = queriesBlock.package || [];
+    const hasHealthQuery = queriesBlock.package.some(
+      (pkg) => pkg?.$?.['android:name'] === 'com.google.android.apps.healthdata'
+    );
+    if (!hasHealthQuery) {
+      queriesBlock.package.push({
+        $: { 'android:name': 'com.google.android.apps.healthdata' },
+      });
+    }
+
+    // 3. Ensure MainActivity rationale intent-filter (Android 13 and below)
+    const mainApp = AndroidConfig.Manifest.getMainApplicationOrThrow(modConfig.modResults);
+    const mainActivity = (mainApp.activity || []).find(
+      (act) => act?.$?.['android:name'] === '.MainActivity'
+    );
+    if (mainActivity) {
+      mainActivity['intent-filter'] = mainActivity['intent-filter'] || [];
+      const hasRationale = mainActivity['intent-filter'].some((filter) =>
+        (filter.action || []).some(
+          (a) => a?.$?.['android:name'] === 'androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE'
+        )
+      );
+      if (!hasRationale) {
+        mainActivity['intent-filter'].push({
+          action: [
+            {
+              $: {
+                'android:name': 'androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE',
+              },
+            },
+          ],
+        });
+      }
+    }
+
+    // 4. Ensure ViewPermissionUsageActivity alias (Android 14+)
+    mainApp['activity-alias'] = mainApp['activity-alias'] || [];
+    const hasAlias = mainApp['activity-alias'].some(
+      (alias) => alias?.$?.['android:name'] === 'ViewPermissionUsageActivity'
+    );
+    if (!hasAlias) {
+      mainApp['activity-alias'].push({
+        $: {
+          'android:name': 'ViewPermissionUsageActivity',
+          'android:exported': 'true',
+          'android:targetActivity': '.MainActivity',
+          'android:permission': 'android.permission.START_VIEW_PERMISSION_USAGE',
+        },
+        'intent-filter': [
+          {
+            action: [{ $: { 'android:name': 'android.intent.action.VIEW_PERMISSION_USAGE' } }],
+            category: [{ $: { 'android:name': 'android.intent.category.HEALTH_PERMISSIONS' } }],
+          },
+        ],
+      });
+    }
+
+    return modConfig;
+  });
+};

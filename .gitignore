@@ -71,6 +71,15 @@ temp/
 *.tmp
 *.old
 
-# App
+# App & Signing Secrets
 android/
+ios/
 .expo/
+web-build/
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*

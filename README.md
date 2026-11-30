@@ -1,9 +1,9 @@
 <div align="center">
   <a href="https://gymgo.milanwebportal.com">
-    <img src="https://milanwebportal.com/images/Projects/showcase/sgymgo.png" alt="GymGo Hero Banner" width="700" style="border-radius: 12px; box-shadow: 0 12px 36px rgba(0,0,0,0.35);" />
+    <img src="https://milanwebportal.com/images/Projects/showcase/sgymgo.png" alt="GymGo Hero Banner" width="700" />
   </a>
-  <h1>GymGo - Ultimate Fitness Evolution</h1>
-  <p><b>A premium, all-in-one fitness ecosystem designed for precision workout tracking and high-performance analytics.</b></p>
+  <h1>GymGo - Precision Fitness &amp; Overload Ecosystem</h1>
+  <p><b>A high-performance fitness platform built around the Smart Algorithmic Overload Engine, 255+ food macro nutrition tracking, and real-time cloud analytics.</b></p>
 
   <h2>
     <a href="https://gymgo.milanwebportal.com">EXPLORE GYMGO WEBSITE</a>
@@ -12,6 +12,9 @@
   <p>
     <a href="https://gymgo.milanwebportal.com">
       <img src="https://img.shields.io/badge/Website-gymgo.milanwebportal.com-00c853?style=flat-square" alt="Website" />
+    </a>
+    <a href="https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo">
+      <img src="https://img.shields.io/badge/Google_Play-com.milanwebportal.gymgo-FF5722?style=flat-square&logo=googleplay&logoColor=white" alt="Google Play" />
     </a>
     <a href="https://github.com/milan-petkovski/GymGO/blob/main/LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License" />
@@ -31,7 +34,7 @@
   </p>
 
   <p>
-    <b>Performance Tier:</b> Ultra-Optimized &bull; Cross-Platform &bull; Real-time Cloud Sync &bull; 120Hz Native Animations
+    <b>Performance Tier:</b> Smart Overload Engine | Expo 54 + RN 0.81 | Real-Time Cloud Sync | 120Hz Native Animations
   </p>
 </div>
 
@@ -53,62 +56,70 @@
 
 ## About GymGo
 
-**GymGo** is an athlete-focused fitness tracking platform created to eliminate friction from workout logging, calorie management, and progressive overload tracking. Built with **React Native (New Architecture)**, **Expo**, and **Supabase**, it pairs a smooth mobile companion app with a lightning-fast web showcase powered by **Vite 8**.
+**GymGo** (`com.milanwebportal.gymgo`) is an athlete-focused fitness tracking platform built to remove friction from workout logging, macro management, and systematic progressive overload. Powered by **Expo 54**, **React Native 0.81 (New Architecture)**, and **Supabase**, it pairs a responsive mobile application with a multi-page web portal compiled via **Vite 8**.
 
 ---
 
 ## Platform Availability
 
-| Platform                | Deployment State | Target Architecture                                                                                          |
-| :---------------------- | :--------------: | :----------------------------------------------------------------------------------------------------------- |
-| **Official Web Portal** |     **Live**     | Static Vite 8 bundle deployed on Netlify Edge ([gymgo.milanwebportal.com](https://gymgo.milanwebportal.com)) |
-| **Android Application** |  In Development  | React Native 0.81 with EAS Build and Google Health Connect integration                                       |
-| **iOS Application**     |  In Development  | Expo 54 universal build with Apple HealthKit support                                                         |
+| Platform                | Deployment State | Target Architecture                                                                                                              |
+| :---------------------- | :--------------: | :------------------------------------------------------------------------------------------------------------------------------- |
+| **Official Web Portal** |     **Live**     | Static Vite 8 bundle deployed on Netlify Edge ([gymgo.milanwebportal.com](https://gymgo.milanwebportal.com))                     |
+| **Android Application** |  **v1.0 Ready**  | Expo 54 + React Native 0.81 (`com.milanwebportal.gymgo`) with Google Health Connect, RevenueCat, Promo Codes, and AdMob support |
+| **iOS Application**     |     Planned      | Expo 54 universal architecture with Apple HealthKit compatibility                                                                |
 
 ---
 
 ## Key Features
 
-- **Smart Workout Logging**: Friction-free set, rep, and weight entry with automated rest timers and history recall.
-- **Precision Nutrition Budgeting**: Calorie and macro target tracking with fast-entry meal logging and historical charts.
-- **Performance Analytics**: Volume distribution graphs, 1RM estimates, and progressive overload forecasting via ChartKit.
-- **Real-Time Cloud Synchronization**: Instant profile, workout, and metric replication backed by PostgreSQL and Supabase Auth.
-- **Fluid 120Hz Interface**: Built with Reanimated 4 and NativeWind (Tailwind CSS) for stutter-free gesture responses.
-- **AI-Assisted Recommendations**: Integrated Google Generative AI routines for intelligent workout adjustments.
+- **Smart Algorithmic Overload Engine**: Deterministic double-progression weight and rep targets, hybrid 1RM strength estimation, PR detection, automated smart rest timers with lock-screen notifications, auto-save workout crash recovery, and reusable custom workout routines.
+- **255+ Food Macro Database &amp; Adaptive TDEE**: Fast meal logging across 255+ verified foods with adaptive TDEE calorie budgeting and protein, carb, and fat tracking.
+- **Muscle Recovery &amp; Performance Analytics**: Weekly volume distribution, muscle fatigue readiness indicators, body measurement tracking, and historical progression charts.
+- **Native HD Exercise Playback**: Smooth hardware-accelerated demonstration playback powered by `expo-video`.
+- **Real-Time Cloud Synchronization**: Profile, workout, routine, and nutrition synchronization backed by Supabase PostgreSQL, Auth, and Row Level Security (RLS), including instant in-app account deletion.
+- **Flexible Monetization &amp; Entitlements**: Integrated RevenueCat Google Play subscriptions, promotional code redemption, and Google AdMob support for free-tier users.
+- **Serverless Web Support &amp; Compliance**: Direct Supabase REST `support_tickets` intake on both the Support page and the floating Quick Support widget, with full Google Play Data Deletion compliance.
 
 ---
 
-## System Architecture & Tech Stack
+## System Architecture &amp; Tech Stack
 
 ```mermaid
 flowchart TD
-    User[Athlete / User] -->|Mobile Experience| MobileApp[React Native Mobile App]
-    User -->|Web Showcase & Portal| WebApp[Vite 8 Web Application]
+    User["Athlete / User"] -->|"Mobile Experience"| MobileApp["Expo 54 & React Native 0.81 App"]
+    User -->|"Web Portal & Support"| WebApp["Vite 8 Multi-Page Website"]
 
-    subgraph Mobile Client Architecture
-        MobileApp --> Navigation[React Navigation v7 Stack & Tabs]
-        MobileApp --> StateLayer[Zustand Global Store]
-        MobileApp --> UI[NativeWind Tailwind & Reanimated]
+    subgraph MobileClient["Mobile Client Architecture (com.milanwebportal.gymgo)"]
+        MobileApp --> Navigation["React Navigation v7 Stack & Tabs"]
+        MobileApp --> OverloadEngine["Smart Algorithmic Overload Engine"]
+        MobileApp --> VideoLayer["expo-video HD Exercise Player"]
+        MobileApp --> StateLayer["Zustand 5 Global Store"]
+        MobileApp --> UI["NativeWind Tailwind & Reanimated 4"]
     end
 
-    subgraph Backend & Cloud Layer
-        MobileApp <-->|Real-time Data Sync| Supabase[(Supabase PostgreSQL)]
-        MobileApp <-->|AI Routines| GeminiAI[Google Generative AI]
+    subgraph CloudAndMonetization["Backend & Monetization Services"]
+        MobileApp <-->|"Auth, RLS & Cloud Sync"| Supabase[("Supabase PostgreSQL")]
+        MobileApp <-->|"Subscriptions & Promo Codes"| RevenueCat["RevenueCat + Google Play Billing"]
+        MobileApp <-->|"Free Tier Ads"| AdMob["Google AdMob"]
+        WebApp -->|"REST Support Tickets"| Supabase
     end
 
-    subgraph Production Hosting
-        WebApp --> NetlifyEdge[Netlify CDN Hosting]
+    subgraph ProductionHosting["Web Hosting & Scheduled Jobs"]
+        WebApp --> NetlifyEdge["Netlify CDN + Strict CSP Headers"]
+        NetlifyFunc["Netlify Scheduled keep-alive"] --> Supabase
     end
 ```
 
 ### Core Technologies
 
-- **Mobile Framework**: React Native 0.81, Expo 54, React 19
+- **Mobile Framework**: Expo 54, React Native 0.81 (New Architecture), React 19
+- **Package Identifier**: `com.milanwebportal.gymgo`
+- **Progression &amp; Analytics**: Smart Algorithmic Overload Engine (double-progression, hybrid 1RM, adaptive TDEE, muscle recovery analytics)
+- **Media &amp; UI**: `expo-video`, NativeWind (Tailwind CSS), Lucide Icons, Reanimated 4
 - **State Management**: Zustand 5
-- **UI & Styling**: NativeWind (Tailwind CSS 3.3), Lucide React Native, Reanimated 4
-- **Web Portal**: Vite 8, PostCSS, Tailwind CSS
-- **Backend & Authentication**: Supabase (PostgreSQL, Realtime, Row Level Security)
-- **AI Engine**: Google Generative AI SDK
+- **Monetization**: RevenueCat (`react-native-purchases`), Promo Codes, Google Mobile Ads (AdMob)
+- **Backend &amp; Database**: Supabase (PostgreSQL, Auth, Realtime, Row Level Security, REST `support_tickets`)
+- **Web Portal**: Vite 8, Tailwind CSS 3.4, PostCSS, GSAP 3.12, Netlify Functions
 
 ---
 
@@ -116,30 +127,40 @@ flowchart TD
 
 ```text
 GymGO/
-|-- Application/            # React Native / Expo mobile application source
-|   |-- components/         # Reusable UI widgets and layout components
-|   |-- navigation/         # Tab and Stack navigation configs
-|   |-- screens/            # Workout, Nutrition, Analytics, Profile screens
-|   |-- services/           # Supabase and AI client services
+|-- Application/            # Expo 54 / React Native 0.81 mobile application
+|   |-- components/         # Reusable UI widgets, modals, and cards
+|   |-- navigation/         # Tab and Stack navigation configurations
+|   |-- screens/            # Workout, Nutrition, Analytics, Trainers, Profile screens
+|   |-- services/           # Supabase, Overload Engine, Health Connect, Billing services
 |   |-- store/              # Zustand global state slices
-|   `-- App.js              # Application entry point
-|-- Website/                # Vite-powered web showcase and landing page
-|   |-- dist/               # Production build output
-|   |-- index.html          # Landing page with interactive showcases
-|   `-- vite.config.js      # Vite 8 build configuration
-|-- netlify/                # Netlify deployment rules and redirects
-`-- README.md               # Project documentation
+|   |-- App.js              # Mobile application entry point
+|   `-- README.md           # Mobile application documentation
+|-- Website/                # Vite 8 multi-page web portal and support center
+|   |-- netlify/functions/  # Scheduled Supabase keep-alive function
+|   |-- public/             # Static images, external analytics.js, robots.txt, sitemap.xml
+|   |-- index.html          # Main landing page
+|   |-- support.html        # Serverless support form & account deletion center
+|   |-- privacy.html        # Privacy Policy & Google Play Data Deletion section
+|   |-- terms.html          # Terms of Service
+|   |-- input.css           # Unified Tailwind + custom stylesheet
+|   |-- script.js           # GSAP animations, Quick Support widget & GA4 events
+|   |-- netlify.toml        # Netlify build rules & strict Content-Security-Policy
+|   `-- vite.config.js      # Vite 8 multi-page build configuration
+|-- supabase/               # RevenueCat webhook Edge Function & production RLS scripts
+|-- CONTRIBUTING.md         # Engineering standards and contribution guide
+|-- LICENSE                 # MIT License
+`-- README.md               # Root project documentation
 ```
 
 ---
 
-## Installation & Setup
+## Installation &amp; Setup
 
 ### Prerequisites
 
 - Node.js 20.x or 22.x LTS
-- npm or yarn
-- Expo Go app (on physical phone) or Android Studio / Xcode simulator
+- npm
+- Android Studio / physical Android test device (or EAS Build development client)
 
 ### Mobile Application (`Application/`)
 
@@ -151,11 +172,10 @@ GymGO/
    ```bash
    npm install
    ```
-3. Start the Expo development server:
+3. Configure `.env` with your public Supabase, RevenueCat, and AdMob keys, then start Expo:
    ```bash
    npx expo start
    ```
-4. Scan the QR code with **Expo Go** (Android) or the Camera app (iOS) to launch the app.
 
 ### Official Website (`Website/`)
 
@@ -171,33 +191,32 @@ GymGO/
    ```bash
    npm run dev
    ```
-4. Build for production:
+4. Compile the production bundle into `Website/dist`:
    ```bash
    npm run build
    ```
 
 ---
 
-## ☕ The Story & Support
+## The Story &amp; Support
 
-Hi! I am Milan, a 20-year-old student and web developer from Serbia. GymGo was created to simplify the way athletes and fitness enthusiasts track workouts and nutrition without ad bloat or subscription paywalls.
+Hi! I am Milan Petkovski, a 20-year-old software engineering student and web developer from Belgrade, Serbia. GymGo was built to give lifters and athletes a fast, disciplined platform for tracking progressive overload and daily macros.
 
-If GymGo helps you stay consistent with your training goals and you want to support my late-night coding sessions, you can buy me a coffee!
+If GymGo helps you stay consistent with your training goals and you want to support ongoing development and server infrastructure:
 
-💖 [Support my work via PayPal](https://paypal.me/milanwebportal)
-
-Every contribution helps keep cloud sync free, maintains database servers, and accelerates new mobile releases. Thank you!
+- [Support via PayPal](https://paypal.me/milanwebportal)
 
 ---
 
-## Author & Support
+## Author &amp; Support
 
-Developed and maintained by **Milan Petkovski**.
+Developed and maintained by **Milan Petkovski** (**Milan Web Portal**).
 
-- **Website**: [https://gymgo.milanwebportal.com](https://gymgo.milanwebportal.com)
-- **Main Portal**: [https://milanwebportal.com](https://milanwebportal.com)
+- **Official GymGo Portal**: [https://gymgo.milanwebportal.com](https://gymgo.milanwebportal.com)
+- **Google Play Store**: [https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo](https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo)
+- **Agency Website**: [https://milanwebportal.com](https://milanwebportal.com)
+- **Support Center**: [https://gymgo.milanwebportal.com/support.html](https://gymgo.milanwebportal.com/support.html)
 - **Contact Email**: `contact@milanwebportal.com`
-- **Support**: 💖 [Support via PayPal](https://paypal.me/milanwebportal)
 
 ---
 
@@ -206,4 +225,5 @@ Developed and maintained by **Milan Petkovski**.
 This project is licensed under the [MIT License](LICENSE).
 
 ---
-<p align="center">Made with ❤️ by <b>Milan Web Portal</b></p>
+
+<p align="center">Designed and Engineered by <b>Milan Web Portal</b></p>

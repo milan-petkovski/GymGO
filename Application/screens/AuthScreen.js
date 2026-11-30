@@ -10,16 +10,30 @@ import {
   ScrollView,
   ActivityIndicator,
   Animated,
-  Linking
+  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Mail, Lock, User, ArrowRight, ChevronLeft, AlertCircle, CheckCircle2, Eye, EyeOff, Check } from 'lucide-react-native';
+import {
+  Mail,
+  Lock,
+  User,
+  ArrowRight,
+  ChevronLeft,
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Check,
+} from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../supabaseClient';
 import { useOnboardingStore } from '../store/useOnboardingStore';
 
+const PRIVACY_URL = 'https://gymgo.milanwebportal.com/privacy.html';
+const TERMS_URL = 'https://gymgo.milanwebportal.com/terms.html';
+
 export default function AuthScreen() {
-  const [view, setView] = useState('login'); // 'login', 'signup', 'forgot'
+  const [view, setView] = useState('login'); // 'login', 'signup', 'forgot', 'verify'
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,8 +45,16 @@ export default function AuthScreen() {
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
   const codeInputRef = useRef(null);
+  const alertTimeoutRef = useRef(null);
   const [resendTimer, setResendTimer] = useState(0);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  const setBasicInfo = useOnboardingStore((state) => state.setBasicInfo);
+  const insets = useSafeAreaInsets();
+
+  const [alert, setAlert] = useState({ visible: false, message: '', type: 'error' });
+  const alertAnim = useRef(new Animated.Value(-150)).current;
 
   useEffect(() => {
     let timer;
@@ -44,35 +66,31 @@ export default function AuthScreen() {
     return () => clearInterval(timer);
   }, [resendTimer]);
 
-  const setBasicInfo = useOnboardingStore(state => state.setBasicInfo);
-
-  // Field errors for per-field validation
-  const [fieldErrors, setFieldErrors] = useState({});
-
-  const insets = useSafeAreaInsets();
-
-  // Custom Alert State (kept for server errors)
-  const [alert, setAlert] = useState({ visible: false, message: '', type: 'error' });
-  const alertAnim = useState(new Animated.Value(-100))[0];
+  useEffect(() => {
+    return () => {
+      if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current);
+    };
+  }, []);
 
   const showAlert = (message, type = 'error') => {
+    if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current);
     setAlert({ visible: true, message, type });
     Animated.spring(alertAnim, {
       toValue: insets.top > 0 ? insets.top : 20,
       useNativeDriver: true,
     }).start();
 
-    setTimeout(() => {
+    alertTimeoutRef.current = setTimeout(() => {
       Animated.timing(alertAnim, {
         toValue: -150,
-        duration: 500,
+        duration: 400,
         useNativeDriver: true,
-      }).start(() => setAlert({ ...alert, visible: false }));
-    }, 5000);
+      }).start(() => setAlert((prev) => ({ ...prev, visible: false })));
+    }, 4500);
   };
 
   const clearFieldError = (field) => {
-    setFieldErrors(prev => ({ ...prev, [field]: null }));
+    setFieldErrors((prev) => ({ ...prev, [field]: null }));
   };
 
   const validateForm = () => {
@@ -80,19 +98,19 @@ export default function AuthScreen() {
 
     if (view === 'signup') {
       if (!firstName.trim()) {
-        errors.firstName = 'Please enter your name';
+        errors.firstName = 'Please enter your first name';
       }
       if (!lastName.trim()) {
-        errors.lastName = 'Please enter your surname';
+        errors.lastName = 'Please enter your last name';
       }
       if (!agreedToTerms) {
-        errors.terms = 'You must accept the terms';
+        errors.terms = 'You must accept the Privacy Policy and Terms of Service';
       }
     }
 
     if (!email.trim()) {
       errors.email = 'Please enter your email address';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       errors.email = 'Please enter a valid email address';
     }
 
@@ -109,81 +127,90 @@ export default function AuthScreen() {
   };
 
   async function handleAuth() {
-    if (!validateForm()) {
-      return;
-    }
+    if (!validateForm()) return;
 
     setLoading(true);
     const trimmedEmail = email.trim().toLowerCase();
     const trimmedPassword = password.trim();
 
-    if (view === 'login') {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: trimmedEmail,
-        password: trimmedPassword,
-      });
-      if (!error) {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
-      if (error) {
-        if (error.message.toLowerCase().includes('email not confirmed')) {
+    try {
+      if (view === 'login') {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: trimmedEmail,
+          password: trimmedPassword,
+        });
+        if (!error) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } else if (error.message.toLowerCase().includes('email not confirmed')) {
           setView('verify');
-          showAlert('Please verify your email first', 'info');
+          showAlert('Please verify your email first. A new code has been sent.', 'info');
           await supabase.auth.resend({ type: 'signup', email: trimmedEmail });
         } else {
           showAlert(error.message);
         }
-      }
-    } else if (view === 'signup') {
-      const { data: { user, session }, error: signUpError } = await supabase.auth.signUp({
-        email: trimmedEmail,
-        password: trimmedPassword,
-        options: {
-          data: {
-            first_name: firstName,
-            last_name: lastName,
+      } else if (view === 'signup') {
+        const {
+          data: { user, session },
+          error: signUpError,
+        } = await supabase.auth.signUp({
+          email: trimmedEmail,
+          password: trimmedPassword,
+          options: {
+            data: {
+              first_name: firstName.trim(),
+              last_name: lastName.trim(),
+            },
           },
-        },
-      });
+        });
 
-      if (signUpError) {
-        showAlert(signUpError.message);
-      } else if (session) {
-        // Ako je email confirmation isključen u Supabase, odmah smo ulogovani
-        setBasicInfo(firstName, lastName, trimmedEmail);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        showAlert('Account created successfully!', 'success');
-        // Navigacija će se desiti automatski jer se session promenio u App.js
-      } else if (user) {
-        // Ako je email confirmation uključen, idemo na verify
-        setBasicInfo(firstName, lastName, trimmedEmail);
-        setView('verify');
-        showAlert('Verification link sent to your email', 'success');
+        if (signUpError) {
+          showAlert(signUpError.message);
+        } else if (session) {
+          setBasicInfo(firstName.trim(), lastName.trim(), trimmedEmail);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          showAlert('Account created successfully!', 'success');
+        } else if (user) {
+          setBasicInfo(firstName.trim(), lastName.trim(), trimmedEmail);
+          setView('verify');
+          showAlert('Verification code sent to your email!', 'success');
+        }
       }
+    } catch (err) {
+      showAlert(err?.message || 'Authentication error. Check your internet connection.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
-  async function handleVerify() {
-    if (verificationCode.length !== 6) {
-      showAlert('Please enter a 6-digit code');
+  async function handleVerify(codeOverride) {
+    const token = (codeOverride ?? verificationCode).trim();
+    if (token.length !== 6) {
+      showAlert('Please enter a 6-digit verification code');
       return;
     }
 
     setLoading(true);
-    const { data: { session }, error } = await supabase.auth.verifyOtp({
-      email: email.trim().toLowerCase(),
-      token: verificationCode.trim(),
-      type: 'signup',
-    });
- 
-    if (error) {
-      showAlert(error.message);
-    } else if (session) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      showAlert('Email verified successfully!', 'success');
+    try {
+      const {
+        data: { session },
+        error,
+      } = await supabase.auth.verifyOtp({
+        email: email.trim().toLowerCase(),
+        token,
+        type: 'signup',
+      });
+
+      if (error) {
+        showAlert(error.message);
+      } else if (session) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        showAlert('Email verified successfully!', 'success');
+      }
+    } catch (err) {
+      showAlert(err?.message || 'Verification failed.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   async function handleResendCode() {
@@ -206,7 +233,7 @@ export default function AuthScreen() {
       setFieldErrors({ email: 'Please enter your email address' });
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setFieldErrors({ email: 'Please enter a valid email address' });
       return;
     }
@@ -216,19 +243,31 @@ export default function AuthScreen() {
     setLoading(false);
     if (error) showAlert(error.message);
     else {
-      showAlert('Reset link has been sent to your email!', 'success');
+      showAlert('Password reset link sent to your email!', 'success');
       setView('login');
     }
   }
 
+  const alertBg =
+    alert.type === 'success'
+      ? 'bg-emerald-500'
+      : alert.type === 'info'
+      ? 'bg-blue-600'
+      : 'bg-rose-500';
+
   return (
     <SafeAreaView className="flex-1 bg-white">
-      {/* Custom Alert - only for server errors */}
       <Animated.View
         style={{ transform: [{ translateY: alertAnim }] }}
-        className={`absolute top-0 left-6 right-6 p-4 rounded-2xl flex-row items-center z-50 shadow-lg ${alert.type === 'success' ? 'bg-emerald-500' : 'bg-rose-500'}`}
+        className={`absolute top-0 left-6 right-6 p-4 rounded-2xl flex-row items-center z-50 shadow-lg ${alertBg}`}
       >
-        {alert.type === 'success' ? <CheckCircle2 color="white" size={24} /> : <AlertCircle color="white" size={24} />}
+        {alert.type === 'success' ? (
+          <CheckCircle2 color="white" size={24} />
+        ) : alert.type === 'info' ? (
+          <CheckCircle2 color="white" size={24} />
+        ) : (
+          <AlertCircle color="white" size={24} />
+        )}
         <Text className="text-white font-bold ml-3 flex-1">{alert.message}</Text>
       </Animated.View>
 
@@ -240,66 +279,89 @@ export default function AuthScreen() {
         <ScrollView
           contentContainerStyle={{ flexGrow: 1 }}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
           className="p-6"
         >
-          {/* Back Button for Forgot Password */}
           {view === 'forgot' && (
-            <TouchableOpacity onPress={() => setView('login')} className="mb-4">
+            <TouchableOpacity activeOpacity={0.85} onPress={() => setView('login')} className="mb-4 self-start p-2 -ml-2">
               <ChevronLeft color="#111" size={28} />
             </TouchableOpacity>
           )}
 
-          {/* Logo & Header */}
-          <View className="items-center mt-4 mb-12">
+          <View className="items-center mt-4 mb-10">
             <Image
               source={require('../assets/2.png')}
-              style={{ width: 100, height: 100, resizeMode: 'contain' }}
+              style={{ width: 96, height: 96, resizeMode: 'contain' }}
             />
             <Text className="text-3xl font-black text-gray-900 mt-4 text-center w-full">
-              {view === 'login' ? 'Welcome Back' :
-                view === 'signup' ? 'Join us' :
-                  view === 'verify' ? 'Verify Email' : 'Reset Password'}
+              {view === 'login'
+                ? 'Welcome Back'
+                : view === 'signup'
+                ? 'Create Account'
+                : view === 'verify'
+                ? 'Verify Email'
+                : 'Reset Password'}
             </Text>
             <Text className="text-gray-500 mt-2 font-medium text-center px-4">
-              {view === 'login' ? 'Continue your fitness journey with us' :
-                view === 'signup' ? 'Start your transformation today' :
-                  view === 'verify' ? "Enter the code sent to your email" : 'Enter your email to get a password reset link'}
+              {view === 'login'
+                ? 'Continue your training progression with precision'
+                : view === 'signup'
+                ? 'Build strength, track macros, and master progressive overload'
+                : view === 'verify'
+                ? 'Enter the 6-digit verification code sent to your inbox'
+                : 'Enter your email address to receive a password reset link'}
             </Text>
           </View>
 
-          {/* Form */}
           <View className="space-y-4">
             {view === 'signup' && (
-              <View className="flex-row space-x-4 mb-4">
+              <View className="flex-row space-x-3 mb-4">
                 <View className="flex-1">
                   <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">First Name</Text>
-                  <View className={`flex-row items-center bg-gray-50 border ${fieldErrors.firstName ? 'border-rose-400' : 'border-gray-100'} rounded-2xl px-4 h-16`}>
+                  <View
+                    className={`flex-row items-center bg-gray-50 border ${
+                      fieldErrors.firstName ? 'border-rose-400' : 'border-gray-100'
+                    } rounded-2xl px-4 h-16`}
+                  >
                     <User size={20} color="#9CA3AF" />
                     <TextInput
-                      className="flex-1 ml-3 text-gray-900 font-bold"
-                      placeholder="Your name"
+                      className="flex-1 ml-3 text-gray-900 font-bold text-base"
+                      placeholder="First name"
                       placeholderTextColor="#CBD5E1"
                       value={firstName}
-                      onChangeText={(v) => { setFirstName(v); clearFieldError('firstName'); }}
+                      onChangeText={(v) => {
+                        setFirstName(v);
+                        clearFieldError('firstName');
+                      }}
                       returnKeyType="next"
                       blurOnSubmit={false}
                       onSubmitEditing={() => lastNameRef.current?.focus()}
                     />
                   </View>
                   {fieldErrors.firstName && (
-                    <Text className="text-rose-500 text-sm font-medium ml-1 mt-1">{fieldErrors.firstName}</Text>
+                    <Text className="text-rose-500 text-xs font-semibold ml-1 mt-1">
+                      {fieldErrors.firstName}
+                    </Text>
                   )}
                 </View>
+
                 <View className="flex-1">
                   <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">Last Name</Text>
-                  <View className={`flex-row items-center bg-gray-50 border ${fieldErrors.lastName ? 'border-rose-400' : 'border-gray-100'} rounded-2xl px-4 h-16`}>
+                  <View
+                    className={`flex-row items-center bg-gray-50 border ${
+                      fieldErrors.lastName ? 'border-rose-400' : 'border-gray-100'
+                    } rounded-2xl px-4 h-16`}
+                  >
                     <User size={20} color="#9CA3AF" />
                     <TextInput
-                      className="flex-1 ml-3 text-gray-900 font-bold"
-                      placeholder="Your surname"
+                      className="flex-1 ml-3 text-gray-900 font-bold text-base"
+                      placeholder="Last name"
                       placeholderTextColor="#CBD5E1"
                       value={lastName}
-                      onChangeText={(v) => { setLastName(v); clearFieldError('lastName'); }}
+                      onChangeText={(v) => {
+                        setLastName(v);
+                        clearFieldError('lastName');
+                      }}
                       ref={lastNameRef}
                       returnKeyType="next"
                       blurOnSubmit={false}
@@ -307,7 +369,9 @@ export default function AuthScreen() {
                     />
                   </View>
                   {fieldErrors.lastName && (
-                    <Text className="text-rose-500 text-sm font-medium ml-1 mt-1">{fieldErrors.lastName}</Text>
+                    <Text className="text-rose-500 text-xs font-semibold ml-1 mt-1">
+                      {fieldErrors.lastName}
+                    </Text>
                   )}
                 </View>
               </View>
@@ -316,10 +380,14 @@ export default function AuthScreen() {
             {view !== 'verify' && (
               <View className="mb-4">
                 <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">Email Address</Text>
-                <View className={`flex-row items-center bg-gray-50 border ${fieldErrors.email ? 'border-rose-400' : 'border-gray-100'} rounded-2xl px-4 h-16`}>
+                <View
+                  className={`flex-row items-center bg-gray-50 border ${
+                    fieldErrors.email ? 'border-rose-400' : 'border-gray-100'
+                  } rounded-2xl px-4 h-16`}
+                >
                   <Mail size={20} color="#9CA3AF" />
                   <TextInput
-                    className="flex-1 ml-3 text-gray-900 font-bold"
+                    className="flex-1 ml-3 text-gray-900 font-bold text-base"
                     placeholder="email@example.com"
                     placeholderTextColor="#CBD5E1"
                     autoCapitalize="none"
@@ -328,15 +396,22 @@ export default function AuthScreen() {
                     autoComplete="email"
                     importantForAutofill="yes"
                     value={email}
-                    onChangeText={(v) => { setEmail(v); clearFieldError('email'); }}
+                    onChangeText={(v) => {
+                      setEmail(v);
+                      clearFieldError('email');
+                    }}
                     ref={emailRef}
                     returnKeyType={view === 'forgot' ? 'done' : 'next'}
                     blurOnSubmit={view === 'forgot'}
-                    onSubmitEditing={() => view === 'forgot' ? handleResetPassword() : passwordRef.current?.focus()}
+                    onSubmitEditing={() =>
+                      view === 'forgot' ? handleResetPassword() : passwordRef.current?.focus()
+                    }
                   />
                 </View>
                 {fieldErrors.email && (
-                  <Text className="text-rose-500 text-sm font-medium ml-1 mt-1">{fieldErrors.email}</Text>
+                  <Text className="text-rose-500 text-xs font-semibold ml-1 mt-1">
+                    {fieldErrors.email}
+                  </Text>
                 )}
               </View>
             )}
@@ -344,75 +419,93 @@ export default function AuthScreen() {
             {view !== 'forgot' && view !== 'verify' && (
               <View className="mb-4">
                 <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">Password</Text>
-                <View className={`flex-row items-center bg-gray-50 border ${fieldErrors.password ? 'border-rose-400' : 'border-gray-100'} rounded-2xl px-4 h-16`}>
+                <View
+                  className={`flex-row items-center bg-gray-50 border ${
+                    fieldErrors.password ? 'border-rose-400' : 'border-gray-100'
+                  } rounded-2xl px-4 h-16`}
+                >
                   <Lock size={20} color="#9CA3AF" />
                   <TextInput
-                    className="flex-1 ml-3 text-gray-900 font-bold"
-                    placeholder="••••••••"
+                    className="flex-1 ml-3 text-gray-900 font-bold text-base"
+                    placeholder="Minimum 6 characters"
                     placeholderTextColor="#CBD5E1"
                     secureTextEntry={!showPassword}
                     textContentType={view === 'signup' ? 'newPassword' : 'password'}
                     autoComplete={view === 'signup' ? 'password-new' : 'password'}
                     importantForAutofill="yes"
                     value={password}
-                    onChangeText={(v) => { setPassword(v); clearFieldError('password'); }}
+                    onChangeText={(v) => {
+                      setPassword(v);
+                      clearFieldError('password');
+                    }}
                     ref={passwordRef}
                     returnKeyType="done"
                     onSubmitEditing={() => handleAuth()}
                   />
-                  <TouchableOpacity onPress={() => setShowPassword(!showPassword)} className="p-1">
-                    {showPassword ? (
-                      <EyeOff size={20} color="#9CA3AF" />
-                    ) : (
-                      <Eye size={20} color="#9CA3AF" />
-                    )}
+                  <TouchableOpacity activeOpacity={0.85}  onPress={() => setShowPassword(!showPassword)} className="p-2">
+                    {showPassword ? <EyeOff size={20} color="#9CA3AF" /> : <Eye size={20} color="#9CA3AF" />}
                   </TouchableOpacity>
                 </View>
                 {fieldErrors.password && (
-                  <Text className="text-rose-500 text-sm font-medium ml-1 mt-1">{fieldErrors.password}</Text>
+                  <Text className="text-rose-500 text-xs font-semibold ml-1 mt-1">
+                    {fieldErrors.password}
+                  </Text>
                 )}
 
                 {view === 'login' && (
-                  <TouchableOpacity onPress={() => setView('forgot')} className="self-end mt-2 mb-6">
+                  <TouchableOpacity activeOpacity={0.85}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setView('forgot');
+                    }}
+                    className="self-end mt-2 mb-4 py-1"
+                  >
                     <Text className="text-[#FF5722] font-bold text-sm">Forgot Password?</Text>
                   </TouchableOpacity>
                 )}
               </View>
             )}
 
-            {/* Terms and Privacy Checkbox - Only for Signup */}
             {view === 'signup' && (
               <View className="mb-6">
                 <View className="flex-row items-center">
-                  <TouchableOpacity
+                  <TouchableOpacity activeOpacity={0.85} 
                     onPress={() => {
                       setAgreedToTerms(!agreedToTerms);
                       clearFieldError('terms');
                     }}
-                    className={`w-6 h-6 rounded-lg border-2 items-center justify-center mr-3 ${agreedToTerms ? 'bg-[#FF5722] border-[#FF5722]' : fieldErrors.terms ? 'border-rose-400' : 'border-gray-300'}`}
+                    className={`w-7 h-7 rounded-lg border-2 items-center justify-center mr-3 ${
+                      agreedToTerms
+                        ? 'bg-[#FF5722] border-[#FF5722]'
+                        : fieldErrors.terms
+                        ? 'border-rose-400'
+                        : 'border-gray-300'
+                    }`}
                   >
                     {agreedToTerms && <Check size={16} color="white" strokeWidth={3} />}
                   </TouchableOpacity>
-                  <Text className="text-gray-600 text-[13px] font-medium">
+                  <Text className="text-gray-600 text-[13px] font-medium flex-1">
                     I agree to the{' '}
                     <Text
-                      onPress={() => Linking.openURL('https://gogym.milanwebportal.com/privacy')}
+                      onPress={() => Linking.openURL(PRIVACY_URL)}
                       className="text-[#FF5722] font-black"
                     >
                       Privacy Policy
-                    </Text>
-                    {' '}and{' '}
+                    </Text>{' '}
+                    and{' '}
                     <Text
-                      onPress={() => Linking.openURL('https://gogym.milanwebportal.com/termsofservice')}
+                      onPress={() => Linking.openURL(TERMS_URL)}
                       className="text-[#FF5722] font-black"
                     >
-                      Terms of Use
+                      Terms of Service
                     </Text>
                     .
                   </Text>
                 </View>
                 {fieldErrors.terms && (
-                  <Text className="text-rose-500 text-sm font-medium ml-9 mt-1">{fieldErrors.terms}</Text>
+                  <Text className="text-rose-500 text-xs font-semibold ml-10 mt-1">
+                    {fieldErrors.terms}
+                  </Text>
                 )}
               </View>
             )}
@@ -420,21 +513,27 @@ export default function AuthScreen() {
             {view === 'verify' && (
               <View>
                 <Text className="text-gray-500 text-center mb-8 font-medium">
-                  We've sent a 6-digit verification code to {'\n'}
+                  We sent a 6-digit verification code to{'\n'}
                   <Text className="text-gray-900 font-bold">{email}</Text>
                 </Text>
 
                 <View className="mb-8">
-                  <Text className="text-sm font-bold text-gray-700 mb-4 ml-1 text-center">Verification Code</Text>
+                  <Text className="text-sm font-bold text-gray-700 mb-4 text-center">
+                    Verification Code
+                  </Text>
                   <View className="flex-row justify-between items-center">
                     {[0, 1, 2, 3, 4, 5].map((index) => (
                       <TouchableOpacity
                         key={index}
                         activeOpacity={1}
                         onPress={() => codeInputRef.current?.focus()}
-                        className={`w-12 h-16 rounded-2xl border-2 items-center justify-center bg-gray-50 
-                          ${verificationCode.length === index ? 'border-[#FF5722] bg-white shadow-sm' :
-                            verificationCode.length > index ? 'border-[#FF5722] bg-[#FF5722]/5' : 'border-gray-100'}`}
+                        className={`w-12 h-16 rounded-2xl border-2 items-center justify-center bg-gray-50 ${
+                          verificationCode.length === index
+                            ? 'border-[#FF5722] bg-white shadow-sm'
+                            : verificationCode.length > index
+                            ? 'border-[#FF5722] bg-[#FF5722]/5'
+                            : 'border-gray-100'
+                        }`}
                       >
                         <Text className="text-2xl font-black text-gray-900">
                           {verificationCode[index] || ''}
@@ -446,25 +545,25 @@ export default function AuthScreen() {
                     ))}
                   </View>
 
-                  {/* Hidden TextInput for keyboard interaction */}
                   <TextInput
                     ref={codeInputRef}
                     className="absolute opacity-0 w-full h-full"
-                    keyboardType="numeric"
+                    keyboardType="number-pad"
                     maxLength={6}
                     value={verificationCode}
                     onChangeText={(v) => {
-                      setVerificationCode(v);
-                      if (v.length === 6) {
-                        // Optional: auto-verify when 6 digits are reached
+                      const digits = v.replace(/[^0-9]/g, '');
+                      setVerificationCode(digits);
+                      if (digits.length === 6 && !loading) {
+                        handleVerify(digits);
                       }
                     }}
                     autoFocus={view === 'verify'}
                   />
                 </View>
 
-                <TouchableOpacity
-                  onPress={handleVerify}
+                <TouchableOpacity activeOpacity={0.85}
+                  onPress={() => handleVerify()}
                   disabled={loading}
                   className="bg-[#FF5722] py-5 rounded-[24px] items-center shadow-lg shadow-orange-500/30 mb-6"
                 >
@@ -475,28 +574,33 @@ export default function AuthScreen() {
                   )}
                 </TouchableOpacity>
 
-                <View className="flex-row justify-center items-center mb-8">
-                  <Text className="text-gray-500 font-bold">Didn't receive code? </Text>
-                  <TouchableOpacity onPress={handleResendCode} disabled={resendTimer > 0}>
-                    <Text className={`font-black ${resendTimer > 0 ? 'text-gray-400' : 'text-[#FF5722]'}`}>
+                <View className="flex-row justify-center items-center mb-6">
+                  <Text className="text-gray-500 font-bold">Did not receive code? </Text>
+                  <TouchableOpacity activeOpacity={0.85}  onPress={handleResendCode} disabled={resendTimer > 0} className="py-2">
+                    <Text
+                      className={`font-black ${resendTimer > 0 ? 'text-gray-400' : 'text-[#FF5722]'}`}
+                    >
                       {resendTimer > 0 ? `Resend in ${resendTimer}s` : 'Resend'}
                     </Text>
                   </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity
-                  onPress={() => setView('signup')}
-                  className="items-center"
-                >
-                  <Text className="text-gray-500 font-bold">Wrong email? <Text className="text-[#FF5722]">Go back</Text></Text>
+                <TouchableOpacity activeOpacity={0.85} onPress={() => setView('signup')} className="items-center py-2">
+                  <Text className="text-gray-500 font-bold">
+                    Wrong email? <Text className="text-[#FF5722]">Go back</Text>
+                  </Text>
                 </TouchableOpacity>
               </View>
             )}
 
             {view !== 'verify' && (
-              <TouchableOpacity
-                className="bg-[#FF5722] py-5 rounded-[24px] flex-row items-center justify-center shadow-lg shadow-orange-500/40 mt-6"
-                onPress={view === 'forgot' ? () => handleResetPassword() : () => handleAuth()}
+              <TouchableOpacity activeOpacity={0.85} 
+                className="bg-[#FF5722] py-5 rounded-[24px] flex-row items-center justify-center shadow-lg shadow-orange-500/40 mt-4"
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                  if (view === 'forgot') handleResetPassword();
+                  else handleAuth();
+                }}
                 disabled={loading}
               >
                 {loading ? (
@@ -504,30 +608,35 @@ export default function AuthScreen() {
                 ) : (
                   <>
                     <Text className="text-white text-xl font-black mr-2">
-                      {view === 'login' ? 'Login' : view === 'signup' ? 'Create Account' : 'Send Link'}
+                      {view === 'login'
+                        ? 'Login'
+                        : view === 'signup'
+                        ? 'Create Account'
+                        : 'Send Reset Link'}
                     </Text>
                     <ArrowRight color="white" size={24} />
                   </>
                 )}
               </TouchableOpacity>
             )}
-
           </View>
 
-          {/* Footer */}
           {view !== 'verify' && view !== 'forgot' && (
-            <View className="items-center mt-12 mb-10">
-              <View className="flex-row items-center bg-gray-50 px-6 py-3 rounded-full border border-gray-100">
-                <Text className="text-gray-500 font-medium">
-                  {view === 'login' ? "Do not have an account? " : view === 'signup' ? "Already have an account? " : ""}
+            <View className="items-center mt-10 mb-8 px-2">
+              <View className="flex-row flex-wrap items-center justify-center bg-gray-50 px-5 py-3.5 rounded-full border border-gray-100 max-w-full">
+                <Text className="text-gray-500 font-medium text-center" style={{ flexShrink: 1 }}>
+                  {view === 'login' ? 'Do not have an account? ' : 'Already have an account? '}
                 </Text>
-                <TouchableOpacity onPress={() => {
-                  setView(view === 'login' ? 'signup' : 'login');
-                  setFieldErrors({});
-                  setAgreedToTerms(false);
-                }}>
+                <TouchableOpacity activeOpacity={0.85}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setView(view === 'login' ? 'signup' : 'login');
+                    setFieldErrors({});
+                    setAgreedToTerms(false);
+                  }}
+                >
                   <Text className="text-[#FF5722] font-bold">
-                    {view === 'login' ? 'Sign Up' : view === 'signup' ? 'Login' : ''}
+                    {view === 'login' ? 'Sign Up' : 'Login'}
                   </Text>
                 </TouchableOpacity>
               </View>

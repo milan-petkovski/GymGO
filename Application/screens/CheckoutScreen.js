@@ -1,241 +1,436 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Image, Animated, Easing, ActivityIndicator, Linking, Modal } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  Image,
+  ActivityIndicator,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ChevronLeft, ShieldCheck, CreditCard, CheckCircle2, Crown, Lock, Clock, Flame, Zap, X } from 'lucide-react-native';
-import { useIsFocused } from '@react-navigation/native';
+import {
+  ChevronLeft,
+  ShieldCheck,
+  CreditCard,
+  CheckCircle2,
+  Crown,
+  Lock,
+  Clock,
+  Flame,
+  Zap,
+  Tag,
+  Play,
+  AlertCircle,
+  RotateCcw,
+} from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
-
-const AdBanner = ({ extraClass = '' }) => (
-  <View className={`h-16 bg-gray-50 items-center justify-center border border-dashed border-gray-200 rounded-2xl my-4 ${extraClass}`}>
-    <Text className="text-gray-300 text-[10px] font-black tracking-[3px] uppercase">Advertisement</Text>
-  </View>
-);
-
-function FadeInView({ delay = 0, children, style, ready = true, ...props }) {
-  const isFocused = useIsFocused();
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(18)).current;
-  const scale = useRef(new Animated.Value(0.97)).current;
-  const animRef = useRef(null);
-
-  useEffect(() => {
-    if (isFocused && ready) {
-      opacity.setValue(0);
-      translateY.setValue(18);
-      scale.setValue(0.97);
-      animRef.current = Animated.parallel([
-        Animated.timing(opacity, { toValue: 1, duration: 500, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(translateY, { toValue: 0, duration: 500, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.spring(scale, { toValue: 1, friction: 8, tension: 40, delay, useNativeDriver: true }),
-      ]);
-      animRef.current.start();
-    } else {
-      opacity.setValue(0);
-      translateY.setValue(18);
-      scale.setValue(0.97);
-    }
-    return () => { if (animRef.current) animRef.current.stop(); };
-  }, [isFocused, ready, delay]);
-
-  return (
-    <Animated.View {...props} style={[{ opacity, transform: [{ translateY }, { scale }] }, style]}>
-      {children}
-    </Animated.View>
-  );
-}
+import { supabase, getAuthenticatedUser } from '../supabaseClient';
+import {
+  purchaseCourseProgram,
+  redeemPromoCode,
+  restoreUserPurchases,
+} from '../services/billingService';
+import AdBanner from '../components/AdBanner';
+import FadeInView from '../components/FadeInView';
 
 export default function CheckoutScreen({ navigation, route }) {
-  const { program, trainer } = route.params;
+  const { program, trainer } = route.params || {};
   const insets = useSafeAreaInsets();
+  const [userId, setUserId] = useState(null);
+  const [isPremium, setIsPremium] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [promoCode, setPromoCode] = useState('');
+  const [redeeming, setRedeeming] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [feedbackModal, setFeedbackModal] = useState({
+    visible: false,
+    type: 'info',
+    title: '',
+    message: '',
+    unlocked: false,
+  });
+
+  useEffect(() => {
+    getAuthenticatedUser().then(async (user) => {
+      const uid = user?.id || null;
+      setUserId(uid);
+      if (uid) {
+        const { data: prof } = await supabase
+          .from('profiles')
+          .select('is_premium, role')
+          .eq('id', uid)
+          .maybeSingle();
+        if (prof) {
+          setIsPremium(Boolean(prof.is_premium || prof.role === 'trainer' || prof.role === 'admin'));
+        }
+      }
+    });
+  }, []);
 
   const benefits = [
-    'Full Lifetime Access',
-    'Interactive HD Video Library',
-    'Custom Nutrition Protocol',
-    'Performance Analytics',
-    '24/7 Coach Support',
+    'Full Lifetime Course Access',
+    'Protected HD Multi-Episode Streaming',
+    'Structured Progression Framework',
+    'Performance & 1RM Integration',
+    'Direct Coach Curriculum Updates',
   ];
 
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const currency = program?.currency || trainer?.currency || 'USD';
+
+  const handleStorePurchase = async () => {
+    if (isProcessing || !program) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setIsProcessing(true);
+
+    const res = await purchaseCourseProgram(program, userId);
+    setIsProcessing(false);
+
+    if (res.cancelled) return;
+
+    if (res.success) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setFeedbackModal({
+        visible: true,
+        type: 'success',
+        title: 'Course Unlocked!',
+        message: res.message || `You now have full lifetime access to ${program.title}.`,
+        unlocked: true,
+      });
+    } else {
+      setFeedbackModal({
+        visible: true,
+        type: 'info',
+        title: res.storeUnavailable ? 'Google Play Billing' : 'Purchase Notice',
+        message: res.message,
+        unlocked: false,
+      });
+    }
+  };
+
+  const handleApplyPromo = async () => {
+    if (!promoCode.trim() || redeeming || !program?.id) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setRedeeming(true);
+
+    const res = await redeemPromoCode(promoCode, program.id);
+    setRedeeming(false);
+
+    if (res.success) {
+      setPromoCode('');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setFeedbackModal({
+        visible: true,
+        type: 'success',
+        title: 'Promo Code Applied!',
+        message: res.message || `${program.title} has been unlocked on your account.`,
+        unlocked: true,
+      });
+    } else {
+      setFeedbackModal({
+        visible: true,
+        type: 'error',
+        title: 'Invalid Code',
+        message: res.message || 'Check your promo code and try again.',
+        unlocked: false,
+      });
+    }
+  };
+
+  const handleRestore = async () => {
+    if (restoring) return;
+    setRestoring(true);
+    const res = await restoreUserPurchases(userId);
+    setRestoring(false);
+
+    const hasCourse = (res.unlockedProgramIds || []).includes(program?.id);
+    if (hasCourse) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setFeedbackModal({
+        visible: true,
+        type: 'success',
+        title: 'Course Restored!',
+        message: 'Your previous course unlock has been restored.',
+        unlocked: true,
+      });
+    } else {
+      setFeedbackModal({
+        visible: true,
+        type: 'info',
+        title: 'Restore Purchases',
+        message: res.message,
+        unlocked: false,
+      });
+    }
+  };
 
   return (
     <SafeAreaView className="flex-1 bg-white" edges={['top']}>
-      {/* Payment Processing Modal */}
-      <Modal visible={showPaymentModal} transparent animationType="fade">
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'center', alignItems: 'center', padding: 30 }}>
-          <View className="bg-white w-full rounded-[40px] p-8 items-center">
-            <View className="bg-green-50 p-6 rounded-full mb-6">
-              <ShieldCheck color="#22C55E" size={50} />
-            </View>
-            <Text className="text-gray-900 text-2xl font-black text-center">Secure Payment</Text>
-            <Text className="text-gray-500 text-center mt-3 leading-6">You are being redirected to our encrypted payment gateway to complete your purchase of {program.title}.</Text>
-            
-            <View className="w-full bg-gray-50 p-5 rounded-3xl my-8 flex-row items-center">
-              <Lock color="#94A3B8" size={18} />
-              <Text className="text-gray-400 font-bold text-xs ml-3">End-to-end SSL Encrypted</Text>
-            </View>
-
-            <TouchableOpacity 
-              className="bg-[#FF5722] w-full py-5 rounded-[24px] items-center"
-              onPress={() => {
-                setShowPaymentModal(false);
-                setIsProcessing(true);
-                setTimeout(() => {
-                  setIsProcessing(false);
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-                  alert('Transaction Successful!');
-                  navigation.navigate('MainTabs');
-                }, 2000);
-              }}
+      <Modal
+        visible={feedbackModal.visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFeedbackModal((prev) => ({ ...prev, visible: false }))}
+      >
+        <View className="flex-1 bg-black/70 justify-center items-center px-8">
+          <View className="bg-white w-full rounded-[36px] p-8 items-center">
+            <View
+              className={`p-5 rounded-full mb-5 ${
+                feedbackModal.type === 'success'
+                  ? 'bg-green-50'
+                  : feedbackModal.type === 'error'
+                  ? 'bg-rose-50'
+                  : 'bg-orange-50'
+              }`}
             >
-              <Text className="text-white font-black uppercase tracking-widest">Confirm & Pay</Text>
-            </TouchableOpacity>
+              {feedbackModal.type === 'success' ? (
+                <CheckCircle2 color="#22C55E" size={46} />
+              ) : (
+                <AlertCircle
+                  color={feedbackModal.type === 'error' ? '#EF4444' : '#FF5722'}
+                  size={46}
+                />
+              )}
+            </View>
+            <Text className="text-gray-900 text-2xl font-black text-center">
+              {feedbackModal.title}
+            </Text>
+            <Text className="text-gray-500 text-center mt-3 leading-6 font-medium mb-7">
+              {feedbackModal.message}
+            </Text>
 
-            <TouchableOpacity 
-              className="mt-4 p-4"
-              onPress={() => setShowPaymentModal(false)}
-            >
-              <Text className="text-gray-400 font-bold uppercase tracking-widest text-[10px]">Cancel Transaction</Text>
-            </TouchableOpacity>
+            {feedbackModal.unlocked ? (
+              <TouchableOpacity activeOpacity={0.85}
+                className="bg-[#FF5722] w-full py-4 rounded-[22px] flex-row items-center justify-center"
+                onPress={() => {
+                  setFeedbackModal((prev) => ({ ...prev, visible: false }));
+                  navigation.replace('VideoPlayer', { program });
+                }}
+              >
+                <Play color="white" size={18} fill="white" />
+                <Text className="text-white font-black uppercase tracking-widest text-xs ml-2">
+                  Start Watching Now
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity activeOpacity={0.85} 
+                className="bg-gray-900 w-full py-4 rounded-[22px] items-center"
+                onPress={() => setFeedbackModal((prev) => ({ ...prev, visible: false }))}
+              >
+                <Text className="text-white font-black uppercase tracking-widest text-xs">
+                  Close
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
       </Modal>
 
-      {/* Header — matches TrainerDetail exactly */}
-      <View className="px-6 py-4 flex-row items-center justify-between bg-white border-b border-gray-50 z-50 shadow-sm shadow-black/5">
-        <TouchableOpacity
+      <View className="px-6 py-4 flex-row items-center justify-between bg-white border-b border-gray-50 z-50">
+        <TouchableOpacity activeOpacity={0.85}
           onPress={() => navigation.goBack()}
-          className="bg-gray-50 p-2 rounded-xl"
+          className="bg-gray-50 p-2.5 rounded-xl"
         >
-          <ChevronLeft color="#000" size={24} />
+          <ChevronLeft color="#000" size={22} />
         </TouchableOpacity>
-        <Text className="text-gray-900 font-black text-lg">Checkout</Text>
-        <View style={{ width: 40 }} />
+        <Text className="text-gray-900 font-black text-lg flex-1 text-center mx-2" numberOfLines={1}>
+          Course Checkout
+        </Text>
+        <TouchableOpacity activeOpacity={0.85} 
+          onPress={handleRestore}
+          disabled={restoring}
+          className="bg-gray-50 p-2.5 rounded-xl"
+        >
+          {restoring ? (
+            <ActivityIndicator size="small" color="#FF5722" />
+          ) : (
+            <RotateCcw color="#64748B" size={18} />
+          )}
+        </TouchableOpacity>
       </View>
 
-      <ScrollView
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         className="flex-1"
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 100 }}
       >
-        {/* Trainer + Program Hero */}
-        <FadeInView delay={80} className="px-6 mt-6">
-          <View className="bg-gray-900 rounded-[40px] p-8 overflow-hidden shadow-2xl shadow-black/20 border border-white/5">
-            <View className="absolute -top-20 -right-20 w-64 h-64 bg-[#FF5722]/10 rounded-full" />
-
-            <View className="flex-row justify-between items-start mb-8">
-              <View className="bg-white/10 px-4 py-2 rounded-2xl flex-row items-center">
-                <Crown color="#FF5722" size={13} fill="#FF5722" />
-                <Text className="text-white font-black text-[10px] uppercase tracking-widest ml-2">Premium</Text>
-              </View>
-              <Zap color="#FF5722" size={22} />
-            </View>
-
-            <Text className="text-white text-3xl font-black mb-3 leading-10">{program.title}</Text>
-
-            <View className="flex-row items-center space-x-6 mb-6">
-              {program.duration_weeks && (
-                <View className="flex-row items-center">
-                  <Clock color="white" size={14} opacity={0.4} />
-                  <Text className="text-white/40 font-black text-[10px] ml-2 uppercase tracking-widest">
-                    {program.duration_weeks} Weeks
+        <ScrollView
+          className="flex-1"
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 60 }}
+        >
+          <FadeInView delay={60} className="px-6 mt-6">
+            <View className="bg-[#1A1C1E] rounded-[36px] p-7 overflow-hidden border border-white/5">
+              <View className="flex-row justify-between items-start mb-6">
+                <View className="bg-white/10 px-4 py-1.5 rounded-2xl flex-row items-center">
+                  <Crown color="#FF5722" size={13} fill="#FF5722" />
+                  <Text className="text-white font-black text-[10px] uppercase tracking-widest ml-2">
+                    Pro Video Course
                   </Text>
                 </View>
-              )}
-              {program.difficulty && (
-                <>
-                  <View className="w-1 h-1 bg-white/10 rounded-full" />
+                <Zap color="#FF5722" size={20} />
+              </View>
+
+              <Text className="text-white text-3xl font-black mb-3 leading-9">
+                {program?.title || 'Training Course'}
+              </Text>
+
+              <View className="flex-row items-center space-x-5 mb-6">
+                {program?.duration_weeks && (
+                  <View className="flex-row items-center">
+                    <Clock color="white" size={14} opacity={0.5} />
+                    <Text className="text-white/50 font-black text-[10px] ml-1.5 uppercase tracking-widest">
+                      {program.duration_weeks} Weeks
+                    </Text>
+                  </View>
+                )}
+                {program?.difficulty && (
                   <View className="flex-row items-center">
                     <Flame color="#FF5722" size={14} />
-                    <Text className="text-white/40 font-black text-[10px] ml-2 uppercase tracking-widest">
+                    <Text className="text-white/50 font-black text-[10px] ml-1.5 uppercase tracking-widest">
                       {program.difficulty}
                     </Text>
                   </View>
-                </>
-              )}
-            </View>
-
-            {/* Trainer row inside dark card */}
-            <View className="flex-row items-center mt-2 border-t border-white/5 pt-6">
-              <Image
-                source={{ uri: trainer?.image || 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=200&q=80' }}
-                className="w-12 h-12 rounded-2xl bg-white/10"
-              />
-              <View className="ml-4">
-                <Text className="text-white/40 font-bold text-[9px] uppercase tracking-[3px]">Coach</Text>
-                <Text className="text-white font-black text-base">{trainer?.name || 'Professional Coach'}</Text>
+                )}
               </View>
-              <View className="ml-auto bg-green-500/20 px-3 py-1 rounded-xl">
-                <Text className="text-green-400 font-black text-[9px] uppercase tracking-wider">Verified</Text>
-              </View>
-            </View>
-          </View>
-        </FadeInView>
 
-        {/* What's included */}
-        <FadeInView delay={160} className="px-6 mt-6">
-          <View className="bg-white p-6 rounded-[28px] border border-gray-100 shadow-sm shadow-gray-200">
-            <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mb-5">Access Includes</Text>
-            <View className="space-y-4">
-              {benefits.map((benefit, i) => (
-                <View key={i} className="flex-row items-center">
-                  <View className="bg-orange-50 p-1.5 rounded-xl border border-orange-100 mr-4">
-                    <CheckCircle2 color="#FF5722" size={14} />
-                  </View>
-                  <Text className="text-gray-800 font-bold text-sm flex-1">{benefit}</Text>
+              <View className="flex-row items-center border-t border-white/10 pt-5">
+                <Image
+                  source={{
+                    uri:
+                      trainer?.image ||
+                      'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=200&q=80',
+                  }}
+                  className="w-12 h-12 rounded-2xl bg-white/10"
+                />
+                <View className="ml-4 flex-1">
+                  <Text className="text-white/40 font-bold text-[9px] uppercase tracking-[2px]">
+                    Course Creator
+                  </Text>
+                  <Text className="text-white font-black text-base" numberOfLines={1}>
+                    {trainer?.name || 'Certified Coach'}
+                  </Text>
                 </View>
-              ))}
+                <View className="bg-green-500/20 px-3 py-1 rounded-xl">
+                  <Text className="text-green-400 font-black text-[9px] uppercase tracking-wider">
+                    Verified
+                  </Text>
+                </View>
+              </View>
             </View>
-          </View>
-        </FadeInView>
+          </FadeInView>
 
-        {/* Price + CTA */}
-        <FadeInView delay={240} className="px-6 mt-6">
-          <View className="bg-white p-6 rounded-[28px] border border-gray-100 shadow-sm shadow-gray-200">
-            <View className="flex-row items-center justify-between mb-6">
-              <View>
-                <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mb-1">Total Price</Text>
-                <Text className="text-gray-900 text-4xl font-black tracking-tighter">
-                  {program.price}
-                  <Text className="text-lg text-gray-400 font-bold"> {program.currency || trainer?.currency || 'RSD'}</Text>
+          <FadeInView delay={120} className="px-6 mt-5">
+            <View className="bg-white p-6 rounded-[28px] border border-gray-100">
+              <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mb-4">
+                Included With Enrollment
+              </Text>
+              <View className="space-y-3.5">
+                {benefits.map((benefit, i) => (
+                  <View key={i} className="flex-row items-center">
+                    <View className="bg-orange-50 p-1.5 rounded-xl border border-orange-100 mr-3.5">
+                      <CheckCircle2 color="#FF5722" size={14} />
+                    </View>
+                    <Text className="text-gray-800 font-bold text-sm flex-1">{benefit}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </FadeInView>
+
+          <FadeInView delay={180} className="px-6 mt-5">
+            <View className="bg-gray-50 p-5 rounded-[28px] border border-gray-100">
+              <View className="flex-row items-center mb-3">
+                <Tag color="#FF5722" size={16} />
+                <Text className="text-gray-900 font-black text-xs uppercase tracking-wider ml-2">
+                  Have a Promo or Access Code?
                 </Text>
               </View>
-              <View className="items-center">
-                <ShieldCheck color="#22C55E" size={28} />
-                <Text className="text-green-500 font-black text-[8px] uppercase tracking-widest mt-1">Secure</Text>
+              <View className="flex-row items-center space-x-2.5">
+                <TextInput
+                  className="flex-1 bg-white border border-gray-200 rounded-2xl px-4 h-12 font-black text-gray-900 text-sm uppercase"
+                  placeholder="ENTER CODE"
+                  placeholderTextColor="#CBD5E1"
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  value={promoCode}
+                  onChangeText={setPromoCode}
+                />
+                <TouchableOpacity activeOpacity={0.85}
+                  onPress={handleApplyPromo}
+                  disabled={!promoCode.trim() || redeeming}
+                  className={`px-5 h-12 rounded-2xl items-center justify-center ${
+                    promoCode.trim() ? 'bg-gray-900' : 'bg-gray-200'
+                  }`}
+                >
+                  {redeeming ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : (
+                    <Text className="text-white font-black text-xs uppercase tracking-wider">
+                      Apply
+                    </Text>
+                  )}
+                </TouchableOpacity>
               </View>
             </View>
+          </FadeInView>
 
-            <TouchableOpacity
-              className="bg-[#FF5722] py-5 rounded-[24px] items-center justify-center flex-row shadow-xl shadow-orange-500/40 active:scale-95"
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                setShowPaymentModal(true);
-              }}
-            >
-              {isProcessing ? (
-                <ActivityIndicator color="white" />
-              ) : (
-                <>
-                  <CreditCard color="white" size={20} />
-                  <Text className="text-white font-black text-base uppercase tracking-widest ml-3">Pay Now</Text>
-                </>
-              )}
-            </TouchableOpacity>
+          <FadeInView delay={240} className="px-6 mt-5">
+            <View className="bg-white p-6 rounded-[28px] border border-gray-100 shadow-sm">
+              <View className="flex-row items-center justify-between mb-6">
+                <View>
+                  <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mb-1">
+                    One-Time Unlock
+                  </Text>
+                  <Text className="text-gray-900 text-4xl font-black tracking-tighter">
+                    {program?.price}{' '}
+                    <Text className="text-lg text-gray-400 font-bold">{currency}</Text>
+                  </Text>
+                </View>
+                <View className="items-center">
+                  <ShieldCheck color="#22C55E" size={26} />
+                  <Text className="text-green-600 font-black text-[8px] uppercase tracking-widest mt-1">
+                    Google Play
+                  </Text>
+                </View>
+              </View>
 
-            <View className="mt-5 flex-row items-center justify-center opacity-30">
-              <Lock color="#111" size={10} />
-              <Text className="text-gray-900 font-bold text-[9px] uppercase tracking-widest ml-2">SSL Encrypted · 256-bit</Text>
+              <TouchableOpacity activeOpacity={0.85} 
+                className="bg-[#FF5722] py-5 rounded-[24px] items-center justify-center flex-row shadow-lg shadow-orange-500/30"
+                onPress={handleStorePurchase}
+                disabled={isProcessing}
+              >
+                {isProcessing ? (
+                  <ActivityIndicator color="white" />
+                ) : (
+                  <>
+                    <CreditCard color="white" size={20} />
+                    <Text className="text-white font-black text-sm uppercase tracking-wider ml-2.5" numberOfLines={1}>
+                      Unlock With Google Play
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+
+              <View className="mt-4 flex-row items-center justify-center opacity-40">
+                <Lock color="#111" size={11} />
+                <Text className="text-gray-900 font-bold text-[9px] uppercase tracking-widest ml-1.5">
+                  Verified Store Billing & Instant Cloud Sync
+                </Text>
+              </View>
             </View>
-          </View>
-        </FadeInView>
+          </FadeInView>
 
-        {/* Ad Banner */}
-        <FadeInView delay={320} className="px-6 mt-2">
-          <AdBanner />
-        </FadeInView>
-      </ScrollView>
+          {!isPremium && (
+            <View className="px-6 mt-3">
+              <AdBanner isPremium={isPremium} />
+            </View>
+          )}
+        </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

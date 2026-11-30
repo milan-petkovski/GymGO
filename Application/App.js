@@ -3,10 +3,10 @@ import { NavigationContainer } from '@react-navigation/native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, Platform, LogBox, TouchableOpacity } from 'react-native';
+import { View, Text, Platform, TouchableOpacity, ActivityIndicator, Image } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as NavigationBar from 'expo-navigation-bar';
-import { createStackNavigator } from '@react-navigation/stack';
+import { createStackNavigator, TransitionPresets } from '@react-navigation/stack';
 import { ShieldAlert, RefreshCw } from 'lucide-react-native';
 import MainTabs from './navigation/MainTabs';
 import AuthScreen from './screens/AuthScreen';
@@ -18,32 +18,70 @@ import CheckoutScreen from './screens/CheckoutScreen';
 import PremiumScreen from './screens/PremiumScreen';
 
 import { supabase } from './supabaseClient';
+import { initBilling } from './services/billingService';
 
 const Stack = createStackNavigator();
 
-// Static silencing for non-critical logs
-LogBox.ignoreLogs(['Video component from `expo-av` is deprecated']);
-
-// --- World-Class Error Boundary ---
 class ErrorBoundary extends Component {
   state = { hasError: false };
-  static getDerivedStateFromError() { return { hasError: true }; }
-  componentDidCatch(error, info) { console.error("Global Error:", error, info); }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error, info) {
+    console.error('Global Error:', error, info);
+  }
   render() {
     if (this.state.hasError) {
       return (
-        <View style={{ flex: 1, backgroundColor: '#111', justifyContent: 'center', alignItems: 'center', padding: 40 }}>
-          <View style={{ backgroundColor: '#FF572220', p: 20, borderRadius: 30, marginBottom: 20 }}>
-             <ShieldAlert color="#FF5722" size={60} />
-          </View>
-          <Text style={{ color: 'white', fontSize: 28, fontWeight: '900', textAlign: 'center' }}>System Alert</Text>
-          <Text style={{ color: '#888', textAlign: 'center', marginTop: 10, fontSize: 16 }}>An unexpected architectural error occurred. We have been notified.</Text>
-          <TouchableOpacity 
-            onPress={() => this.setState({ hasError: false })}
-            style={{ backgroundColor: '#FF5722', paddingVertical: 18, paddingHorizontal: 40, borderRadius: 25, marginTop: 40, flexDirection: 'row', alignItems: 'center' }}
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: '#111111',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 40,
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: '#FF572220',
+              padding: 20,
+              borderRadius: 30,
+              marginBottom: 20,
+            }}
           >
-            <RefreshCw color="white" size={20} style={{ marginRight: 10 }} />
-            <Text style={{ color: 'white', fontWeight: '900' }}>REBOOT SYSTEM</Text>
+            <ShieldAlert color="#FF5722" size={56} />
+          </View>
+          <Text style={{ color: 'white', fontSize: 26, fontWeight: '900', textAlign: 'center' }}>
+            Application Recovery
+          </Text>
+          <Text
+            style={{
+              color: '#94A3B8',
+              textAlign: 'center',
+              marginTop: 10,
+              fontSize: 15,
+              lineHeight: 22,
+            }}
+          >
+            An unexpected runtime issue occurred. Your training data in the cloud remains safe.
+          </Text>
+          <TouchableOpacity activeOpacity={0.85}
+            onPress={() => this.setState({ hasError: false })}
+            style={{
+              backgroundColor: '#FF5722',
+              paddingVertical: 16,
+              paddingHorizontal: 36,
+              borderRadius: 24,
+              marginTop: 36,
+              flexDirection: 'row',
+              alignItems: 'center',
+            }}
+          >
+            <RefreshCw color="white" size={18} style={{ marginRight: 10 }} />
+            <Text style={{ color: 'white', fontWeight: '900', letterSpacing: 1 }}>
+              RELOAD INTERFACE
+            </Text>
           </TouchableOpacity>
         </View>
       );
@@ -52,53 +90,135 @@ class ErrorBoundary extends Component {
   }
 }
 
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function App() {
   const [appIsReady, setAppIsReady] = useState(false);
-  const [session, setSession] = useState(null);
-  const [setupComplete, setSetupComplete] = useState(false);
+  // Single atomic auth state - prevents onboarding flash and auth lock deadlocks
+  const [authState, setAuthState] = useState({
+    session: null,
+    setupComplete: false,
+    resolving: false,
+  });
+
+  const resolveProfile = useCallback(async (currentSession) => {
+    if (!currentSession?.user?.id) return false;
+    try {
+      const result = await Promise.race([
+        supabase
+          .from('profiles')
+          .select('is_verified')
+          .eq('id', currentSession.user.id)
+          .maybeSingle(),
+        new Promise((resolve) => setTimeout(() => resolve({ data: null }), 3000)),
+      ]);
+      return Boolean(result?.data?.is_verified);
+    } catch {
+      return false;
+    }
+  }, []);
 
   useEffect(() => {
+    let mounted = true;
+    const safetyTimer = setTimeout(() => {
+      if (mounted) {
+        setAppIsReady(true);
+      }
+    }, 4000);
+
     async function prepare() {
       try {
         if (Platform.OS === 'android') {
-          await NavigationBar.setBackgroundColorAsync('#FBFBFB');
-          await NavigationBar.setButtonStyleAsync('dark');
+          NavigationBar.setButtonStyleAsync('dark').catch(() => {});
         }
 
-        const { data } = await supabase.auth.getSession();
-        setSession(data?.session);
+        const sessionResult = await Promise.race([
+          supabase.auth.getSession(),
+          new Promise((resolve) => setTimeout(() => resolve({ data: { session: null } }), 2500)),
+        ]);
+        const currentSession = sessionResult?.data?.session || null;
 
-        if (data?.session) {
-          const { data: profile } = await supabase.from('profiles').select('is_verified').eq('id', data.session.user.id).single();
-          setSetupComplete(profile?.is_verified || false);
+        let setupComplete = false;
+        if (currentSession?.user?.id) {
+          initBilling(currentSession.user.id).catch(() => {});
+          setupComplete = await resolveProfile(currentSession);
+        }
+
+        if (mounted) {
+          setAuthState({ session: currentSession, setupComplete, resolving: false });
         }
       } catch (e) {
-        console.warn(e);
+        console.warn('Startup prepare error:', e);
       } finally {
-        setAppIsReady(true);
+        clearTimeout(safetyTimer);
+        if (mounted) {
+          setAppIsReady(true);
+        }
       }
     }
 
     prepare();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
-      if (newSession) {
-        supabase.from('profiles').select('is_verified').eq('id', newSession.user.id).single()
-          .then(({ data }) => setSetupComplete(data?.is_verified || false));
+    // IMPORTANT: Never await supabase.from() inside onAuthStateChange callback (causes auth lock deadlock in supabase-js v2)
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+      if (!mounted) return;
+      if (newSession?.user?.id) {
+        setAuthState((prev) => {
+          const sameUser = prev.session?.user?.id === newSession.user.id;
+          return {
+            session: newSession,
+            setupComplete: sameUser ? prev.setupComplete : false,
+            resolving: sameUser ? prev.resolving : true,
+          };
+        });
       } else {
-        setSetupComplete(false);
+        setAuthState({ session: null, setupComplete: false, resolving: false });
       }
     });
 
-    return () => subscription.unsubscribe();
-  }, []);
+    return () => {
+      mounted = false;
+      clearTimeout(safetyTimer);
+      subscription.unsubscribe();
+    };
+  }, [resolveProfile]);
+
+  // Resolve profile outside of onAuthStateChange lock when a new user signs in
+  useEffect(() => {
+    let active = true;
+    if (!authState.session?.user?.id || !authState.resolving) return undefined;
+
+    initBilling(authState.session.user.id).catch(() => {});
+    resolveProfile(authState.session).then((setupComplete) => {
+      if (active) {
+        setAuthState((prev) => ({
+          ...prev,
+          setupComplete,
+          resolving: false,
+        }));
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [authState.session?.user?.id, authState.resolving, resolveProfile]);
+
+  useEffect(() => {
+    if (appIsReady) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [appIsReady]);
 
   const onLayoutRootView = useCallback(async () => {
-    if (appIsReady) await SplashScreen.hideAsync();
+    if (appIsReady) {
+      await SplashScreen.hideAsync().catch(() => {});
+    }
   }, [appIsReady]);
+
+  const { session, setupComplete, resolving } = authState;
 
   if (!appIsReady) return null;
 
@@ -110,10 +230,50 @@ export default function App() {
           <NavigationContainer>
             {!session ? (
               <AuthScreen />
+            ) : resolving ? (
+              <View
+                style={{
+                  flex: 1,
+                  backgroundColor: '#FFFFFF',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  padding: 32,
+                }}
+              >
+                <Image
+                  source={require('./assets/2.png')}
+                  style={{ width: 88, height: 88, resizeMode: 'contain', marginBottom: 20 }}
+                />
+                <ActivityIndicator size="large" color="#FF5722" />
+                <Text
+                  style={{
+                    marginTop: 14,
+                    color: '#64748B',
+                    fontSize: 13,
+                    fontWeight: '700',
+                    letterSpacing: 1,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Loading Profile
+                </Text>
+              </View>
             ) : !setupComplete ? (
-              <AccountSetupScreen onComplete={() => setSetupComplete(true)} />
+              <AccountSetupScreen
+                onComplete={() =>
+                  setAuthState((prev) => ({ ...prev, setupComplete: true }))
+                }
+              />
             ) : (
-              <Stack.Navigator screenOptions={{ headerShown: false, cardStyle: { backgroundColor: 'white' } }}>
+              <Stack.Navigator
+                detachInactiveScreens
+                screenOptions={{
+                  headerShown: false,
+                  freezeOnBlur: true,
+                  cardStyle: { backgroundColor: '#FFFFFF' },
+                  ...TransitionPresets.SlideFromRightIOS,
+                }}
+              >
                 <Stack.Screen name="MainTabs" component={MainTabs} />
                 <Stack.Screen name="WorkoutPlayer" component={WorkoutPlayerScreen} />
                 <Stack.Screen name="TrainerDetail" component={TrainerDetailScreen} />
@@ -128,4 +288,3 @@ export default function App() {
     </ErrorBoundary>
   );
 }
-

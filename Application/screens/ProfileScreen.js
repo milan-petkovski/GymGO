@@ -1,124 +1,201 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Image, Animated, ActivityIndicator, Modal, Linking, TextInput, RefreshControl, Easing, Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  Image,
+  Animated,
+  ActivityIndicator,
+  Modal,
+  Linking,
+  TextInput,
+  RefreshControl,
+  Easing,
+  Platform,
+  KeyboardAvoidingView,
+  useWindowDimensions,
+} from 'react-native';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useIsFocused, useFocusEffect } from '@react-navigation/native';
-import { useCallback } from 'react';
-import { supabase } from '../supabaseClient';
-import { Target, Crown, Zap, Activity, Heart, LogOut, TrendingUp, CheckCircle2, X, Sparkles, Flame, ChevronRight, Scale, MoveVertical, ExternalLink, Edit3, Save, AlertCircle, User, Users, Play, ArrowUpRight, Music, Pause, SkipBack, SkipForward, ShieldCheck } from 'lucide-react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
+import { LineChart, BarChart } from 'react-native-chart-kit';
+import {
+  Crown,
+  Activity,
+  Heart,
+  LogOut,
+  TrendingUp,
+  CheckCircle2,
+  X,
+  Flame,
+  ChevronRight,
+  Scale,
+  MoveVertical,
+  Edit3,
+  Save,
+  AlertCircle,
+  User,
+  Users,
+  Play,
+  Music,
+  ShieldAlert,
+  Trash2,
+  Camera,
+  Plus,
+  BarChart3,
+  Award,
+  Lock,
+} from 'lucide-react-native';
 import {
   aggregateRecord,
   getSdkStatus,
   initialize,
   requestPermission,
   SdkAvailabilityStatus,
-} from 'react-native-health-connect';
-const AdBanner = ({ extraClass = '' }) => {
-  // ADMOB NEUTRALIZED FOR EXPO GO STABILITY
-  // Uncomment the lines below when building for production/dev-build
-  /*
-  try {
-    const { BannerAd, BannerAdSize, TestIds } = require('react-native-google-mobile-ads');
-    const AD_UNIT_ID = __DEV__ ? TestIds.BANNER : 'ca-app-pub-1498623250201325/1418992672';
+} from '../services/healthConnectSafe';
+import { supabase, getAuthenticatedUser } from '../supabaseClient';
+import AdBanner from '../components/AdBanner';
+import FadeInView from '../components/FadeInView';
+import SoundtrackModal from '../components/SoundtrackModal';
+import {
+  computePerformanceAnalytics,
+  calculateMuscleRecovery,
+  calculateStreak,
+} from '../services/smartEngine';
 
-    return (
-      <View className={`items-center justify-center my-4 ${extraClass}`}>
-        <BannerAd
-          unitId={AD_UNIT_ID}
-          size={BannerAdSize.ANCHORED_ADAPTIVE_BANNER}
-          requestOptions={{ requestNonPersonalizedAdsOnly: true }}
-        />
-      </View>
-    );
-  } catch (e) {
-    // Fallback to placeholder
+const RECOVERY_MUSCLE_LIST = [
+  { key: 'chest', label: 'Chest' },
+  { key: 'back', label: 'Back' },
+  { key: 'shoulders', label: 'Shoulders' },
+  { key: 'quads', label: 'Quads' },
+  { key: 'hamstrings', label: 'Hamstrings' },
+  { key: 'glutes', label: 'Glutes' },
+  { key: 'biceps', label: 'Biceps' },
+  { key: 'triceps', label: 'Triceps' },
+  { key: 'core', label: 'Core' },
+  { key: 'calves', label: 'Calves' },
+];
+
+/**
+ * Pure JavaScript RFC 4648 Base64 decoder returning Uint8Array without Node Buffer,
+ * ensuring 100% compatibility with React Native Hermes.
+ */
+function decodeBase64ToUint8Array(base64String) {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const lookup = new Uint8Array(256);
+  for (let i = 0; i < chars.length; i += 1) {
+    lookup[chars.charCodeAt(i)] = i;
   }
-  */
 
-  return (
-    <View className={`h-16 bg-gray-50 items-center justify-center border border-dashed border-gray-200 rounded-2xl my-4 ${extraClass}`}>
-      <Text className="text-gray-300 text-[10px] font-black tracking-[3px] uppercase">ADVERTISEMENT</Text>
-    </View>
-  );
-};
-function FadeInView({ delay = 0, children, style, trigger, ready = true, ...props }) {
-  const isFocused = useIsFocused();
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(20)).current;
-  const scale = useRef(new Animated.Value(0.95)).current;
-  
-  const hasAnimated = useRef(false);
-  const lastTrigger = useRef(trigger);
+  const sanitized = String(base64String || '')
+    .replace(/^data:[^;]+;base64,/, '')
+    .replace(/[^A-Za-z0-9+/=]/g, '');
 
-  useEffect(() => {
-    let needsReset = false;
-    
-    if (!isFocused || !ready) needsReset = true;
-    if (typeof trigger === 'boolean' && trigger === true) needsReset = true;
-    if (typeof trigger === 'number' && trigger !== lastTrigger.current) needsReset = true;
+  let bufferLength = Math.floor((sanitized.length * 3) / 4);
+  if (sanitized.endsWith('==')) {
+    bufferLength -= 2;
+  } else if (sanitized.endsWith('=')) {
+    bufferLength -= 1;
+  }
 
-    if (needsReset) {
-      hasAnimated.current = false;
-      lastTrigger.current = trigger;
-      opacity.setValue(0);
-      translateY.setValue(20);
-      scale.setValue(0.95);
-      return;
+  const bytes = new Uint8Array(Math.max(0, bufferLength));
+  let p = 0;
+
+  for (let i = 0; i < sanitized.length; i += 4) {
+    const encoded1 = lookup[sanitized.charCodeAt(i)];
+    const encoded2 = lookup[sanitized.charCodeAt(i + 1)];
+    const ch3 = sanitized.charCodeAt(i + 2);
+    const ch4 = sanitized.charCodeAt(i + 3);
+    const encoded3 = ch3 === 61 ? 0 : lookup[ch3];
+    const encoded4 = ch4 === 61 ? 0 : lookup[ch4];
+
+    if (p < bytes.length) {
+      bytes[p] = (encoded1 << 2) | (encoded2 >> 4);
+      p += 1;
     }
-
-    if (!hasAnimated.current) {
-      opacity.stopAnimation();
-      translateY.stopAnimation();
-      scale.stopAnimation();
-
-      Animated.parallel([
-        Animated.timing(opacity, { toValue: 1, duration: 500, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.timing(translateY, { toValue: 0, duration: 500, delay, easing: Easing.out(Easing.cubic), useNativeDriver: true }),
-        Animated.spring(scale, { toValue: 1, friction: 8, tension: 40, delay, useNativeDriver: true }),
-      ]).start();
-
-      hasAnimated.current = true;
-      lastTrigger.current = trigger;
+    if (ch3 !== 61 && p < bytes.length) {
+      bytes[p] = ((encoded2 & 15) << 4) | (encoded3 >> 2);
+      p += 1;
     }
-  }, [isFocused, ready, trigger, delay]);
+    if (ch4 !== 61 && p < bytes.length) {
+      bytes[p] = ((encoded3 & 3) << 6) | (encoded4 & 63);
+      p += 1;
+    }
+  }
 
-  return (
-    <Animated.View {...props} style={[{ opacity, transform: [{ translateY }, { scale }] }, style]}>
-      {children}
-    </Animated.View>
-  );
+  return bytes;
 }
 
-function PremiumFeature({ icon, text, subtitle }) {
-  return (
-    <View className="flex-row items-center bg-gray-50/50 px-4 py-4 rounded-[24px] border border-gray-100 mb-3">
-      <View className="bg-orange-500/10 p-3 rounded-2xl">{icon}</View>
-      <View className="ml-4 flex-1">
-        <Text className="text-gray-900 font-black text-[13px] uppercase tracking-wider">{text}</Text>
-        {subtitle && <Text className="text-gray-400 font-bold text-[9px] uppercase tracking-widest mt-0.5">{subtitle}</Text>}
-      </View>
-    </View>
-  );
+function getTodayDateString() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getRecoveryMeta(pct) {
+  if (pct >= 80) {
+    return {
+      status: 'Ready',
+      barColor: '#10B981',
+      badgeBg: '#ECFDF5',
+      badgeText: '#059669',
+    };
+  }
+  if (pct >= 65) {
+    return {
+      status: 'Recovering',
+      barColor: '#F59E0B',
+      badgeBg: '#FFFBEB',
+      badgeText: '#D97706',
+    };
+  }
+  return {
+    status: 'Fatigued',
+    barColor: '#F43F5E',
+    badgeBg: '#FFF1F2',
+    badgeText: '#E11D48',
+  };
 }
 
 export default function ProfileScreen({ navigation }) {
+  const { width: windowWidth } = useWindowDimensions();
   const scrollRef = useRef(null);
+  const hasLoadedOnce = useRef(false);
+  const isFocusedRef = useRef(false);
+  const lastFetchAtRef = useRef(0);
+
   const [profile, setProfile] = useState(null);
   const [isPremium, setIsPremium] = useState(false);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-    const [musicLinks, setMusicLinks] = useState({ spotify: '', youtube: '' });
-  const [activePlatform, setActivePlatform] = useState('spotify');
-  const [tempMusicUrl, setTempMusicUrl] = useState('');
-  const [showMusicModal, setShowMusicModal] = useState(false);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [playbackProgress, setPlaybackProgress] = useState(0);
 
+  const [showMusicModal, setShowMusicModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showSignOutModal, setShowSignOutModal] = useState(false);
+  const [showAnalyticsModal, setShowAnalyticsModal] = useState(false);
+  const [showWeightModal, setShowWeightModal] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
+
+  const [weightInput, setWeightInput] = useState('');
+  const [weightNotes, setWeightNotes] = useState('');
+  const [savingWeight, setSavingWeight] = useState(false);
+
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
   const [stats, setStats] = useState({ workouts: 0, totalWeight: 0, streak: 0 });
+  const [analytics, setAnalytics] = useState(() =>
+    computePerformanceAnalytics({ sessions: [], measurements: [], profile: {} })
+  );
+  const [muscleRecovery, setMuscleRecovery] = useState(() => calculateMuscleRecovery([]));
+
   const [trainers, setTrainers] = useState([]);
   const [trainersLoading, setTrainersLoading] = useState(true);
   const [trainersError, setTrainersError] = useState(false);
@@ -128,26 +205,14 @@ export default function ProfileScreen({ navigation }) {
 
   const [toast, setToast] = useState({ visible: false, message: '', type: 'success' });
   const toastOpacity = useRef(new Animated.Value(0)).current;
-    const editSlideAnim = useRef(new Animated.Value(600)).current;
-  const musicModalAnim = useRef(new Animated.Value(600)).current;
+  const editSlideAnim = useRef(new Animated.Value(600)).current;
 
-  useEffect(() => {
-    if (showMusicModal) {
-      musicModalAnim.setValue(600);
-      Animated.spring(musicModalAnim, {
-        toValue: 0,
-        friction: 9,
-        tension: 35,
-        useNativeDriver: true
-      }).start();
-    }
-  }, [showMusicModal]);
   const [healthConnectConnecting, setHealthConnectConnecting] = useState(false);
   const [healthConnectAvailable, setHealthConnectAvailable] = useState(true);
   const [healthConnectData, setHealthConnectData] = useState({
     daily_steps: 0,
     daily_calories: 0,
-    daily_distance: 0
+    daily_distance: 0,
   });
 
   const [editData, setEditData] = useState({
@@ -155,291 +220,215 @@ export default function ProfileScreen({ navigation }) {
     last_name: '',
     height_cm: '',
     weight_kg: '',
-    avatar_url: ''
+    avatar_url: '',
   });
 
-  useEffect(() => {
-    let interval;
-    if (isPlaying) {
-      interval = setInterval(() => {
-        setPlaybackProgress(prev => (prev >= 1 ? 0 : prev + 0.005));
-      }, 1000);
-    }
-    return () => clearInterval(interval);
-  }, [isPlaying]);
-
-  useEffect(() => {
-    loadMusicLinks();
-  }, []);
-
-  const loadMusicLinks = async () => {
-    try {
-      const saved = await AsyncStorage.getItem('gymgo_music_links');
-      if (saved) setMusicLinks(JSON.parse(saved));
-    } catch (e) { console.log(e); }
-  };
-
-  const saveMusicLink = async (platform, url) => {
-    try {
-      const newLinks = { ...musicLinks, [platform]: url };
-      setMusicLinks(newLinks);
-      await AsyncStorage.setItem('gymgo_music_links', JSON.stringify(newLinks));
-      setTempMusicUrl('');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    } catch (e) { console.log(e); }
-  };
-
-  const showToast = (message, type = 'success') => {
+  const showToast = useCallback((message, type = 'success') => {
     setToast({ visible: true, message, type });
+    toastOpacity.stopAnimation();
     Animated.sequence([
-      Animated.timing(toastOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
+      Animated.timing(toastOpacity, { toValue: 1, duration: 280, useNativeDriver: true }),
       Animated.delay(2500),
-      Animated.timing(toastOpacity, { toValue: 0, duration: 300, useNativeDriver: true }),
+      Animated.timing(toastOpacity, { toValue: 0, duration: 280, useNativeDriver: true }),
     ]).start(() => setToast({ visible: false, message: '', type: 'success' }));
-  };
+  }, [toastOpacity]);
 
-  const fetchProfile = async () => {
+  const fetchProfile = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      const { data: { user } } = await supabase.auth.getUser();
+      if (!silent && !hasLoadedOnce.current) {
+        setLoading(true);
+      }
+      if (!hasLoadedOnce.current) {
+        setTrainersLoading(true);
+        setProgramsLoading(true);
+      }
+      setTrainersError(false);
+
+      const user = await getAuthenticatedUser();
       if (!user) return;
 
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .single();
+      const results = await Promise.allSettled([
+        supabase.from('profiles').select('*').eq('id', user.id).single(),
+        supabase
+          .from('workout_sessions')
+          .select(
+            'id, started_at, completed_at, duration_seconds, workout_session_exercises(exercise_id, exercises(name, muscle_groups), exercise_sets(weight_kg, reps_completed, is_warmup))'
+          )
+          .eq('user_id', user.id)
+          .order('started_at', { ascending: false })
+          .limit(200),
+        supabase
+          .from('body_measurements')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('measured_at', { ascending: true })
+          .limit(30),
+        supabase
+          .from('bookings')
+          .select(
+            'trainer_id, trainer_profiles(specializations, profiles(first_name, last_name, avatar_url))'
+          )
+          .eq('user_id', user.id)
+          .not('trainer_id', 'is', null),
+        supabase
+          .from('workout_sessions')
+          .select(
+            'trainer_id, trainer_profiles(specializations, profiles(first_name, last_name, avatar_url))'
+          )
+          .eq('user_id', user.id)
+          .eq('is_pt_session', true)
+          .not('trainer_id', 'is', null),
+        supabase
+          .from('user_purchases')
+          .select(
+            'program_id, training_programs(trainer_id, trainer_profiles(specializations, profiles(first_name, last_name, avatar_url)))'
+          )
+          .eq('user_id', user.id),
+        supabase
+          .from('training_programs')
+          .select('*, trainer_profiles(profiles(first_name, last_name))')
+          .eq('is_active', true),
+      ]);
 
-      if (profileError) throw profileError;
+      const profileRes = results[0]?.status === 'fulfilled' ? results[0].value : null;
+      if (profileRes?.error) throw profileRes.error;
+      const profileData = profileRes?.data;
+      if (!profileData) return;
+
       setProfile(profileData);
-      setIsPremium(profileData.is_premium || profileData.role === 'trainer' || profileData.role === 'admin');
+      const premiumStatus = Boolean(
+        profileData.is_premium ||
+          profileData.role === 'trainer' ||
+          profileData.role === 'admin'
+      );
+      setIsPremium(premiumStatus);
+
       setEditData({
         first_name: profileData.first_name || '',
         last_name: profileData.last_name || '',
         height_cm: profileData.height_cm?.toString() || '',
         weight_kg: profileData.weight_kg?.toString() || '',
-        avatar_url: profileData.avatar_url || ''
+        avatar_url: profileData.avatar_url || '',
       });
 
-      // Set Health Connect data if available
       if (profileData?.google_fit_connected) {
         setHealthConnectData({
-          daily_steps: profileData?.daily_steps || 0,
-          daily_calories: profileData?.daily_calories || 0,
-          daily_distance: profileData?.daily_distance || 0
+          daily_steps: Number(profileData?.daily_steps) || 0,
+          daily_calories: Number(profileData?.daily_calories) || 0,
+          daily_distance: Number(profileData?.daily_distance) || 0,
         });
       }
 
-      const { data: sessions } = await supabase
-        .from('workout_sessions')
-        .select(`id, started_at, workout_session_exercises(exercise_sets(weight_kg, reps_completed))`)
-        .eq('user_id', user.id);
+      const safeSessions =
+        results[1]?.status === 'fulfilled' ? results[1].value?.data || [] : [];
+      const safeMeasurements =
+        results[2]?.status === 'fulfilled' ? results[2].value?.data || [] : [];
+      const bookingsData =
+        results[3]?.status === 'fulfilled' ? results[3].value?.data || [] : [];
+      const ptSessionsData =
+        results[4]?.status === 'fulfilled' ? results[4].value?.data || [] : [];
+      const purchasesData =
+        results[5]?.status === 'fulfilled' ? results[5].value?.data || [] : [];
+      const allActivePrograms =
+        results[6]?.status === 'fulfilled' ? results[6].value?.data || [] : [];
 
-      if (sessions) {
-        let total = 0;
-        sessions.forEach(s => {
-          if (s.workout_session_exercises) {
-            s.workout_session_exercises.forEach(e => {
-              if (e.exercise_sets) {
-                e.exercise_sets.forEach(set => {
-                  total += (set.weight_kg || 0) * (set.reps_completed || 0);
-                });
-              }
-            });
-          }
-        });
-
-        // Calculate real streak
-        const calculateStreak = (sessionsData) => {
-          if (!sessionsData || sessionsData.length === 0) return 0;
-
-          // Get unique local dates (YYYY-MM-DD)
-          const dates = [...new Set(sessionsData.map(s => {
-            if (!s.started_at) return null;
-            const d = new Date(s.started_at);
-            const y = d.getFullYear();
-            const m = String(d.getMonth() + 1).padStart(2, '0');
-            const day = String(d.getDate()).padStart(2, '0');
-            return `${y}-${m}-${day}`;
-          }))].filter(Boolean).sort().reverse();
-
-          if (dates.length === 0) return 0;
-
-          const now = new Date();
-          const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-
-          const yesterdayDate = new Date();
-          yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-          const yesterday = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, '0')}-${String(yesterdayDate.getDate()).padStart(2, '0')}`;
-
-          // If latest session is not today or yesterday, streak is broken
-          if (dates[0] !== today && dates[0] !== yesterday) return 0;
-
-          let streak = 1;
-          for (let i = 0; i < dates.length - 1; i++) {
-            const current = new Date(dates[i]);
-            const next = new Date(dates[i + 1]);
-
-            // Check if 'next' is exactly 1 day before 'current'
-            const diffTime = Math.abs(current - next);
-            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-            if (diffDays === 1) {
-              streak++;
-            } else {
-              break;
-            }
-          }
-          return streak;
-        };
-
-        setStats({
-          workouts: sessions?.length || 0,
-          totalWeight: total,
-          streak: calculateStreak(sessions || [])
-        });
-      }
-
-      // Fetch dynamic trainers from real database tables
-      const fetchTrainers = async () => {
-        try {
-          setTrainersLoading(true);
-          setTrainersError(false);
-
-          // 1. Fetch from bookings
-          const { data: bookingsData } = await supabase
-            .from('bookings')
-            .select(`
-              trainer_id,
-              trainer_profiles (
-                specializations,
-                profiles (first_name, last_name, avatar_url)
-              )
-            `)
-            .eq('user_id', user.id)
-            .not('trainer_id', 'is', null);
-
-          // 2. Fetch from sessions
-          const { data: sessionsData } = await supabase
-            .from('workout_sessions')
-            .select(`
-              trainer_id,
-              trainer_profiles (
-                specializations,
-                profiles (first_name, last_name, avatar_url)
-              )
-            `)
-            .eq('user_id', user.id)
-            .eq('is_pt_session', true)
-            .not('trainer_id', 'is', null);
-
-          // 3. Fetch from purchased programs
-          const { data: purchaseData } = await supabase
-            .from('user_purchases')
-            .select(`
-              program_id,
-              training_programs (
-                trainer_id,
-                trainer_profiles (
-                  specializations,
-                  profiles (first_name, last_name, avatar_url)
-                )
-              )
-            `)
-            .eq('user_id', user.id);
-
-          // Merge and unique-ify
-          const uniqueTrainers = [];
-          const seenIds = new Set();
-
-          // Helper to process raw items
-          const processItem = (trainerId, trainerProfile) => {
-            if (trainerId && trainerProfile && !seenIds.has(trainerId)) {
-              seenIds.add(trainerId);
-              uniqueTrainers.push({
-                id: trainerId,
-                name: `${trainerProfile.profiles?.first_name || 'Trainer'} ${trainerProfile.profiles?.last_name || ''}`,
-                specialty: trainerProfile.specializations?.[0] || 'Fitness Specialist',
-                image: trainerProfile.profiles?.avatar_url || 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=400&q=80',
-                status: 'Active'
+      let totalVolume = 0;
+      safeSessions.forEach((s) => {
+        if (Array.isArray(s.workout_session_exercises)) {
+          s.workout_session_exercises.forEach((e) => {
+            if (Array.isArray(e.exercise_sets)) {
+              e.exercise_sets.forEach((setItem) => {
+                if (!setItem?.is_warmup) {
+                  totalVolume +=
+                    (Number(setItem.weight_kg) || 0) * (Number(setItem.reps_completed) || 0);
+                }
               });
             }
-          };
-
-          // Process all sources
-          bookingsData?.forEach(item => processItem(item.trainer_id, item.trainer_profiles));
-          sessionsData?.forEach(item => processItem(item.trainer_id, item.trainer_profiles));
-          purchaseData?.forEach(item => {
-            const tp = item.training_programs?.trainer_profiles;
-            const tid = item.training_programs?.trainer_id;
-            if (tid && tp) processItem(tid, tp);
           });
+        }
+      });
 
-          setTrainers(uniqueTrainers);
-        } catch (e) {
-          console.error('Error fetching trainers:', e);
-          setTrainersError(true);
-        } finally {
-          setTrainersLoading(false);
+      const computedAnalytics = computePerformanceAnalytics({
+        sessions: safeSessions,
+        measurements: safeMeasurements,
+        profile: profileData,
+      });
+      const computedRecovery = calculateMuscleRecovery(safeSessions);
+      const currentStreak = calculateStreak(safeSessions);
+
+      setAnalytics(computedAnalytics);
+      setMuscleRecovery(computedRecovery);
+      setStats({
+        workouts: safeSessions.length,
+        totalWeight: Math.round(totalVolume),
+        streak: currentStreak,
+      });
+
+      const uniqueTrainers = [];
+      const seenIds = new Set();
+      const processItem = (trainerId, trainerProfile) => {
+        if (trainerId && trainerProfile && !seenIds.has(trainerId)) {
+          seenIds.add(trainerId);
+          uniqueTrainers.push({
+            id: trainerId,
+            name: `${trainerProfile.profiles?.first_name || 'Trainer'} ${trainerProfile.profiles?.last_name || ''}`.trim(),
+            specialty: trainerProfile.specializations?.[0] || 'Fitness Specialist',
+            image:
+              trainerProfile.profiles?.avatar_url ||
+              'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=400&q=80',
+            status: 'Active',
+          });
         }
       };
 
-      fetchTrainers();
-      
-      // 3. Fetch My Programs
-      const fetchMyPrograms = async () => {
-        try {
-          setProgramsLoading(true);
-          
-          // Fetch purchases
-          const { data: purchaseData } = await supabase
-            .from('user_purchases')
-            .select('program_id')
-            .eq('user_id', user.id);
-          
-          const purchasedIds = (purchaseData || []).map(p => p.program_id);
-          
-          // Fetch program details
-          const { data: programsData } = await supabase
-            .from('training_programs')
-            .select('*, trainer_profiles(profiles(first_name, last_name))')
-            .or(`id.in.(${purchasedIds.length > 0 ? purchasedIds.join(',') : '00000000-0000-0000-0000-000000000000'}),is_premium.eq.false`);
-          
-          setMyPrograms(programsData || []);
-        } catch (e) {
-          console.error('Error fetching programs:', e);
-        } finally {
-          setProgramsLoading(false);
-        }
-      };
-      fetchMyPrograms();
+      bookingsData.forEach((item) => processItem(item.trainer_id, item.trainer_profiles));
+      ptSessionsData.forEach((item) => processItem(item.trainer_id, item.trainer_profiles));
+      purchasesData.forEach((item) => {
+        const tp = item.training_programs?.trainer_profiles;
+        const tid = item.training_programs?.trainer_id;
+        if (tid && tp) processItem(tid, tp);
+      });
+      setTrainers(uniqueTrainers);
 
+      const purchasedIdSet = new Set(purchasesData.map((p) => p.program_id).filter(Boolean));
+      const accessiblePrograms = allActivePrograms.filter(
+        (prog) => !prog.is_premium || Number(prog.price) === 0 || purchasedIdSet.has(prog.id)
+      );
+      setMyPrograms(accessiblePrograms);
+
+      hasLoadedOnce.current = true;
     } catch (error) {
       console.error('Error fetching profile:', error);
     } finally {
+      setTrainersLoading(false);
+      setProgramsLoading(false);
       setLoading(false);
       setRefreshing(false);
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      lastFetchAtRef.current = Date.now();
+      triggerTabLoadHaptic(isFocusedRef.current);
     }
-  };
+  }, []);
 
   const fetchHealthConnectMetrics = async (promptForPermission = false) => {
     if (Platform.OS !== 'android') {
       setHealthConnectAvailable(false);
-      throw new Error('Health Connect is available only on Android');
+      return null;
     }
 
     try {
       const sdkStatus = await getSdkStatus();
-      if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE && sdkStatus !== SdkAvailabilityStatus.SDK_INSTALLED) {
+      if (
+        sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE &&
+        sdkStatus !== SdkAvailabilityStatus.SDK_INSTALLED
+      ) {
         setHealthConnectAvailable(false);
-        throw new Error('Health Connect is not ready on this device');
+        return null;
       }
 
       const isInitialized = await initialize();
       if (!isInitialized) {
         setHealthConnectAvailable(false);
-        throw new Error('Unable to initialize Health Connect');
+        return null;
       }
 
       if (promptForPermission) {
@@ -480,40 +469,49 @@ export default function ProfileScreen({ navigation }) {
 
   const syncHealthConnectData = async (promptForPermission = false) => {
     const dailyData = await fetchHealthConnectMetrics(promptForPermission);
+    if (!dailyData) return null;
 
-    const { data: { user } } = await supabase.auth.getUser();
+    const user = await getAuthenticatedUser();
     if (user) {
-      await supabase
-        .from('user_integrations')
-        .upsert({
-          user_id: user.id,
-          provider: 'health_connect',
-          connected_at: new Date().toISOString(),
-          is_active: true,
-          last_sync_at: new Date().toISOString(),
-          metadata: dailyData,
-        });
-
-      await supabase
-        .from('profiles')
-        .update({
-          google_fit_connected: true,
-          daily_steps: dailyData.daily_steps,
-          daily_calories: dailyData.daily_calories,
-          daily_distance: dailyData.daily_distance,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', user.id);
+      await Promise.allSettled([
+        supabase
+          .from('user_integrations')
+          .upsert(
+            {
+              user_id: user.id,
+              provider: 'health_connect',
+              connected_at: new Date().toISOString(),
+              is_active: true,
+              last_sync_at: new Date().toISOString(),
+              metadata: dailyData,
+            },
+            { onConflict: 'user_id,provider' }
+          ),
+        supabase
+          .from('profiles')
+          .update({
+            google_fit_connected: true,
+            daily_steps: dailyData.daily_steps,
+            daily_calories: dailyData.daily_calories,
+            daily_distance: dailyData.daily_distance,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', user.id),
+      ]);
     }
 
     setHealthConnectData(dailyData);
-    setProfile(prev => prev ? ({
-      ...prev,
-      google_fit_connected: true,
-      daily_steps: dailyData.daily_steps,
-      daily_calories: dailyData.daily_calories,
-      daily_distance: dailyData.daily_distance,
-    }) : prev);
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            google_fit_connected: true,
+            daily_steps: dailyData.daily_steps,
+            daily_calories: dailyData.daily_calories,
+            daily_distance: dailyData.daily_distance,
+          }
+        : prev
+    );
 
     return dailyData;
   };
@@ -521,10 +519,14 @@ export default function ProfileScreen({ navigation }) {
   const handleHealthConnectConnect = async () => {
     try {
       setHealthConnectConnecting(true);
-      await syncHealthConnectData(true);
-      showToast('✓ Health Connect Connected!', 'success');
+      const synced = await syncHealthConnectData(true);
+      if (synced) {
+        showToast('Health Connect synced successfully', 'success');
+      } else {
+        showToast('Health Connect is unavailable on this device', 'error');
+      }
     } catch (error) {
-      // Silently fail
+      showToast('Unable to connect Health Connect', 'error');
     } finally {
       setHealthConnectConnecting(false);
     }
@@ -538,36 +540,113 @@ export default function ProfileScreen({ navigation }) {
     }
   }, [profile?.google_fit_connected]);
 
-  useEffect(() => {
-    fetchProfile();
-  }, []);
-
   useFocusEffect(
     useCallback(() => {
-      fetchProfile();
-      scrollRef.current?.scrollTo({ y: 0, animated: false });
-    }, [])
+      isFocusedRef.current = true;
+      const now = Date.now();
+      if (!hasLoadedOnce.current || now - lastFetchAtRef.current >= 1500) {
+        fetchProfile(hasLoadedOnce.current);
+      }
+      return () => {
+        isFocusedRef.current = false;
+      };
+    }, [fetchProfile])
   );
 
-  const lastRefresh = useRef(0);
   const onRefresh = () => {
     if (loading || refreshing) return;
-    setRefreshKey(prev => prev + 1);
-    fetchProfile();
+    triggerRefreshHaptic();
+    setRefreshing(true);
+    fetchProfile(true);
+  };
+
+  const handlePickAvatar = async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        showToast('Gallery permission is required to choose a photo', 'error');
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.75,
+        base64: true,
+      });
+
+      if (result.canceled || !result.assets || result.assets.length === 0) {
+        return;
+      }
+
+      const asset = result.assets[0];
+      if (!asset.base64) {
+        showToast('Unable to read image data from gallery', 'error');
+        return;
+      }
+
+      setUploadingAvatar(true);
+      const user = await getAuthenticatedUser();
+      if (!user) {
+        throw new Error('Authentication session expired. Please sign in again.');
+      }
+
+      const byteArray = decodeBase64ToUint8Array(asset.base64);
+      const filePath = `${user.id}/avatar_${Date.now()}.jpg`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('avatars')
+        .upload(filePath, byteArray.buffer, {
+          contentType: 'image/jpeg',
+          upsert: true,
+        });
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicUrlData } = supabase.storage
+        .from('avatars')
+        .getPublicUrl(filePath);
+
+      const publicUrl = publicUrlData?.publicUrl || '';
+      if (!publicUrl) {
+        throw new Error('Could not generate public avatar URL.');
+      }
+
+      setEditData((prev) => ({ ...prev, avatar_url: publicUrl }));
+      await supabase
+        .from('profiles')
+        .update({
+          avatar_url: publicUrl,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', user.id);
+
+      setProfile((prev) => (prev ? { ...prev, avatar_url: publicUrl } : prev));
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showToast('Profile photo uploaded', 'success');
+    } catch (error) {
+      showToast(error.message || 'Avatar upload failed', 'error');
+    } finally {
+      setUploadingAvatar(false);
+    }
   };
 
   const handleUpdateProfile = async () => {
     try {
       setUpdating(true);
-      const { data: { user } } = await supabase.auth.getUser();
+      const user = await getAuthenticatedUser();
       if (!user) return;
 
+      const parsedHeight = parseFloat(String(editData.height_cm).replace(',', '.'));
+      const parsedWeight = parseFloat(String(editData.weight_kg).replace(',', '.'));
+
       const updates = {
-        first_name: editData.first_name,
-        last_name: editData.last_name,
-        height_cm: parseFloat(editData.height_cm) || null,
-        weight_kg: parseFloat(editData.weight_kg) || null,
-        avatar_url: editData.avatar_url,
+        first_name: editData.first_name.trim(),
+        last_name: editData.last_name.trim(),
+        height_cm: Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : null,
+        weight_kg: Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : null,
+        avatar_url: editData.avatar_url.trim(),
         updated_at: new Date().toISOString(),
       };
 
@@ -579,19 +658,82 @@ export default function ProfileScreen({ navigation }) {
       if (error) throw error;
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      showToast('Profile updated successfully!', 'success');
+      showToast('Profile updated successfully', 'success');
       setShowEditModal(false);
-      setRefreshKey(prev => prev + 1);
-      fetchProfile();
+      setRefreshKey((prev) => prev + 1);
+      fetchProfile(true);
     } catch (error) {
-      showToast(error.message, 'error');
+      showToast(error.message || 'Could not update profile', 'error');
     } finally {
       setUpdating(false);
     }
   };
 
-  const handleUpgrade = async () => {
-    Linking.openURL('https://gogym.milanwebportal.com/premium');
+  const openWeightLoggerModal = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setWeightInput(profile?.weight_kg ? String(profile.weight_kg) : '');
+    setWeightNotes('');
+    setShowWeightModal(true);
+  };
+
+  const handleLogBodyWeight = async () => {
+    const parsedWeight = parseFloat(String(weightInput).replace(',', '.'));
+    if (!Number.isFinite(parsedWeight) || parsedWeight < 20 || parsedWeight > 350) {
+      showToast('Enter a valid weight between 20 and 350 kg', 'error');
+      return;
+    }
+
+    try {
+      setSavingWeight(true);
+      const user = await getAuthenticatedUser();
+      if (!user) throw new Error('Please sign in to log measurements.');
+
+      const roundedWeight = Number(parsedWeight.toFixed(1));
+      const todayDate = getTodayDateString();
+      const noteValue = weightNotes.trim() || 'Logged from Profile';
+
+      const [measRes, profRes] = await Promise.all([
+        supabase.from('body_measurements').insert({
+          user_id: user.id,
+          weight_kg: roundedWeight,
+          measured_at: todayDate,
+          notes: noteValue,
+        }),
+        supabase
+          .from('profiles')
+          .update({
+            weight_kg: roundedWeight,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', user.id),
+      ]);
+
+      if (measRes.error) throw measRes.error;
+      if (profRes.error) throw profRes.error;
+
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setShowWeightModal(false);
+      setWeightNotes('');
+      showToast(`Logged ${roundedWeight} kg for today`, 'success');
+      fetchProfile(true);
+    } catch (error) {
+      showToast(error.message || 'Could not save body weight', 'error');
+    } finally {
+      setSavingWeight(false);
+    }
+  };
+
+  const handleOpenAnalyticsOrUpgrade = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!isPremium) {
+      navigation.navigate('Premium');
+      return;
+    }
+    setShowAnalyticsModal(true);
+  };
+
+  const handleUpgrade = () => {
+    navigation.navigate('Premium');
   };
 
   const handleSignOut = async () => {
@@ -599,7 +741,61 @@ export default function ProfileScreen({ navigation }) {
     setShowSignOutModal(false);
   };
 
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim() !== 'DELETE' || deletingAccount) return;
 
+    try {
+      setDeletingAccount(true);
+      const user = await getAuthenticatedUser();
+      const { error } = await supabase.rpc('delete_own_account');
+
+      if (error && user?.id) {
+        await Promise.allSettled([
+          supabase
+            .from('profiles')
+            .update({
+              first_name: 'Deleted',
+              last_name: 'User',
+              bio: null,
+              avatar_url: null,
+              phone: null,
+              emergency_contact_name: null,
+              emergency_contact_phone: null,
+              address: null,
+              city: null,
+              zip_code: null,
+              is_active: false,
+              is_premium: false,
+              google_fit_connected: false,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', user.id),
+          supabase
+            .from('fitness_goals')
+            .update({ is_active: false, updated_at: new Date().toISOString() })
+            .eq('user_id', user.id),
+          supabase
+            .from('user_integrations')
+            .update({
+              is_active: false,
+              disconnected_at: new Date().toISOString(),
+              metadata: {},
+              updated_at: new Date().toISOString(),
+            })
+            .eq('user_id', user.id),
+        ]);
+      }
+
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setShowDeleteAccountModal(false);
+      setDeleteConfirmText('');
+      await supabase.auth.signOut();
+    } catch (error) {
+      showToast(error.message || 'Failed to delete account', 'error');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   useEffect(() => {
     if (showEditModal) {
@@ -608,27 +804,115 @@ export default function ProfileScreen({ navigation }) {
         toValue: 0,
         duration: 300,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
+        useNativeDriver: true,
       }).start();
     }
   }, [showEditModal, editSlideAnim]);
 
+  // Safe chart datasets for react-native-chart-kit
+  const chartWidth = Math.max(250, Math.round(windowWidth - 76));
 
+  const safeVolumeLabels =
+    Array.isArray(analytics?.weeklyVolume?.labels) && analytics.weeklyVolume.labels.length > 0
+      ? analytics.weeklyVolume.labels.map((lbl) => String(lbl || ''))
+      : ['W1', 'W2', 'W3', 'W4', 'W5', 'W6'];
+
+  const safeVolumeValues =
+    Array.isArray(analytics?.weeklyVolume?.data) &&
+    analytics.weeklyVolume.data.length === safeVolumeLabels.length
+      ? analytics.weeklyVolume.data.map((val) => {
+          const num = Number(val);
+          return Number.isFinite(num) && num >= 0 ? Math.round(num) : 0;
+        })
+      : safeVolumeLabels.map(() => 0);
+
+  const sixWeekVolume = safeVolumeValues.reduce((sum, v) => sum + v, 0);
+
+  const rawWeightPairs = [];
+  if (
+    Array.isArray(analytics?.weightTrend?.labels) &&
+    Array.isArray(analytics?.weightTrend?.data)
+  ) {
+    const count = Math.min(analytics.weightTrend.labels.length, analytics.weightTrend.data.length);
+    for (let i = 0; i < count; i += 1) {
+      const val = Number(analytics.weightTrend.data[i]);
+      if (Number.isFinite(val) && val > 0) {
+        rawWeightPairs.push({
+          label: String(analytics.weightTrend.labels[i] || ''),
+          value: Number(val.toFixed(1)),
+        });
+      }
+    }
+  }
+
+  const hasWeightTrendChart = rawWeightPairs.length >= 2;
+  const weightDelta = hasWeightTrendChart
+    ? Number((rawWeightPairs[rawWeightPairs.length - 1].value - rawWeightPairs[0].value).toFixed(1))
+    : 0;
+
+  const topPRs = Array.isArray(analytics?.topExercisePRs) ? analytics.topExercisePRs : [];
+
+  const volumeChartConfig = {
+    backgroundColor: '#FFFFFF',
+    backgroundGradientFrom: '#FFFFFF',
+    backgroundGradientTo: '#FFFFFF',
+    decimalPlaces: 0,
+    barPercentage: 0.56,
+    fillShadowGradientFrom: '#FF5722',
+    fillShadowGradientFromOpacity: 1,
+    fillShadowGradientTo: '#FB923C',
+    fillShadowGradientToOpacity: 0.85,
+    color: (opacity = 1) => `rgba(255, 87, 34, ${opacity})`,
+    labelColor: (opacity = 1) => `rgba(100, 116, 139, ${opacity})`,
+    propsForBackgroundLines: {
+      strokeDasharray: '4 4',
+      stroke: '#F1F5F9',
+    },
+    formatYLabel: (val) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return '0';
+      return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`;
+    },
+  };
+
+  const weightChartConfig = {
+    backgroundColor: '#FFFFFF',
+    backgroundGradientFrom: '#FFFFFF',
+    backgroundGradientTo: '#FFFFFF',
+    decimalPlaces: 1,
+    color: (opacity = 1) => `rgba(37, 99, 235, ${opacity})`,
+    labelColor: (opacity = 1) => `rgba(100, 116, 139, ${opacity})`,
+    propsForDots: {
+      r: '4.5',
+      strokeWidth: '2',
+      stroke: '#2563EB',
+    },
+    propsForBackgroundLines: {
+      strokeDasharray: '4 4',
+      stroke: '#F1F5F9',
+    },
+  };
 
   return (
     <SafeAreaView className="flex-1 bg-white" edges={['top']}>
       {/* HEADER */}
       <View className="px-6 py-4 flex-row items-center justify-between z-[100] bg-white">
-        <Image source={require('../assets/4.png')} style={{ width: 130, height: 35, resizeMode: 'contain' }} />
-        <View className="flex-row items-center space-x-2">
-          <TouchableOpacity 
-            onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); setShowMusicModal(true); }} 
-            className="p-2.5 rounded-xl border bg-gray-50 border-gray-100"
+        <Image
+          source={require('../assets/4.png')}
+          style={{ width: 130, height: 35, resizeMode: 'contain' }}
+        />
+        <View className="flex-row items-center">
+          <TouchableOpacity activeOpacity={0.85}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              setShowMusicModal(true);
+            }}
+            className="p-2.5 rounded-xl border bg-gray-50 border-gray-100 mr-2"
           >
             <Music color="#111" size={20} />
           </TouchableOpacity>
-          <TouchableOpacity 
-            onPress={() => setShowSignOutModal(true)} 
+          <TouchableOpacity activeOpacity={0.85} 
+            onPress={() => setShowSignOutModal(true)}
             className="p-2.5 rounded-xl bg-red-50 border border-red-100"
           >
             <LogOut color="#EF4444" size={20} />
@@ -647,8 +931,16 @@ export default function ProfileScreen({ navigation }) {
             zIndex: 999,
           }}
         >
-          <View className={`flex-row items-center p-4 rounded-2xl shadow-xl ${toast.type === 'success' ? 'bg-green-500' : 'bg-red-500'}`}>
-            {toast.type === 'success' ? <CheckCircle2 color="white" size={20} /> : <AlertCircle color="white" size={20} />}
+          <View
+            className={`flex-row items-center p-4 rounded-2xl shadow-xl ${
+              toast.type === 'success' ? 'bg-green-500' : 'bg-red-500'
+            }`}
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 color="white" size={20} />
+            ) : (
+              <AlertCircle color="white" size={20} />
+            )}
             <Text className="text-white font-bold ml-3 flex-1">{toast.message}</Text>
           </View>
         </Animated.View>
@@ -658,11 +950,13 @@ export default function ProfileScreen({ navigation }) {
         <View className="flex-1 items-center justify-center bg-white z-50">
           <View className="items-center justify-center">
             <ActivityIndicator color="#FF5722" size="large" />
-            <Text className="text-gray-400 font-bold mt-4 uppercase text-[10px] tracking-[3px]">SYNCING YOUR PROFILE...</Text>
+            <Text className="text-gray-400 font-bold mt-4 uppercase text-[10px] tracking-[3px]">
+              SYNCING YOUR PROFILE...
+            </Text>
           </View>
           {!isPremium && (
             <View className="absolute bottom-10 w-full px-10">
-              <AdBanner />
+              <AdBanner isPremium={isPremium} />
             </View>
           )}
         </View>
@@ -671,481 +965,1254 @@ export default function ProfileScreen({ navigation }) {
           ref={scrollRef}
           className="flex-1"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 0 }}
+          contentContainerStyle={{ paddingBottom: 16 }}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#FF5722" />
           }
         >
-        <FadeInView delay={100} trigger={refreshKey} style={{ paddingHorizontal: 24, marginTop: 24 }} ready={!loading}>
-          <View className="flex-row items-center">
-            <View className="relative">
-              <View className="w-20 h-20 rounded-[32px] bg-gray-50 overflow-hidden border-2 border-gray-50 shadow-xl shadow-gray-100/50 items-center justify-center">
-                {profile?.avatar_url ? (
-                  <Image
-                    source={{ uri: profile.avatar_url }}
-                    className="w-full h-full"
-                  />
-                ) : (
-                  <View className="bg-gray-100 w-full h-full items-center justify-center">
-                    <User color="#D1D5DB" size={40} />
+          {/* PROFILE HEADER CARD */}
+          <FadeInView
+            delay={100}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 24 }}
+            ready={!loading}
+          >
+            <View className="flex-row items-center">
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={() => setShowEditModal(true)}
+                className="relative"
+              >
+                <View className="w-20 h-20 rounded-[32px] bg-gray-50 overflow-hidden border-2 border-gray-50 shadow-xl shadow-gray-100/50 items-center justify-center">
+                  {profile?.avatar_url ? (
+                    <Image source={{ uri: profile.avatar_url }} className="w-full h-full" />
+                  ) : (
+                    <View className="bg-gray-100 w-full h-full items-center justify-center">
+                      <User color="#D1D5DB" size={40} />
+                    </View>
+                  )}
+                </View>
+                {isPremium && (
+                  <View className="absolute -bottom-1 -right-1 bg-[#FF5722] p-1.5 rounded-xl border-2 border-white shadow-sm">
+                    <Crown color="white" size={12} />
                   </View>
                 )}
+              </TouchableOpacity>
+
+              <View className="ml-6 flex-1">
+                <Text
+                  className="text-2xl font-black text-gray-900 tracking-tight mb-2"
+                  numberOfLines={1}
+                >
+                  {profile?.first_name
+                    ? `${profile.first_name} ${profile.last_name || ''}`.trim()
+                    : 'Elite Athlete'}
+                </Text>
+
+                <View className="flex-row flex-wrap items-center">
+                  <View
+                    className={`h-7 px-2.5 rounded-lg justify-center mr-2 mb-1 ${
+                      isPremium ? 'bg-orange-500' : 'bg-gray-100'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[10px] font-black uppercase tracking-wider ${
+                        isPremium ? 'text-white' : 'text-gray-400'
+                      }`}
+                    >
+                      {isPremium ? 'PREMIUM' : 'FREE'}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity activeOpacity={0.85} 
+                    onPress={() => setShowEditModal(true)}
+                    className="h-7 px-3 rounded-lg border border-gray-100 bg-gray-50 flex-row items-center justify-center mb-1"
+                  >
+                    <Edit3 color="#6B7280" size={10} />
+                    <Text className="text-[10px] font-black text-gray-400 ml-1.5 uppercase tracking-widest">
+                      EDIT
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
-              {isPremium && (
-                <View className="absolute -bottom-1 -right-1 bg-[#FF5722] p-1.5 rounded-xl border-2 border-white shadow-sm">
-                  <Crown color="white" size={12} />
+            </View>
+          </FadeInView>
+
+          {/* BIOMETRIC STATS STRIP */}
+          <FadeInView
+            delay={200}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 16 }}
+            ready={!loading}
+          >
+            <View className="bg-gray-50/80 rounded-[32px] px-2 py-4 flex-row items-center justify-between border border-gray-100 shadow-xl shadow-gray-100/30">
+              <View className="items-center flex-1">
+                <View className="flex-row items-center mb-1">
+                  <MoveVertical color="#FF5722" size={14} />
+                  <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-widest">
+                    Height
+                  </Text>
+                </View>
+                <Text className="text-2xl font-black text-gray-900">
+                  {profile?.height_cm || '--'}
+                  <Text className="text-[12px] text-gray-400 font-bold"> cm</Text>
+                </Text>
+              </View>
+
+              <View className="w-[1px] h-10 bg-gray-200" />
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={openWeightLoggerModal}
+                className="items-center flex-1"
+              >
+                <View className="flex-row items-center mb-1">
+                  <Scale color="#FF5722" size={14} />
+                  <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-widest">
+                    Weight
+                  </Text>
+                </View>
+                <Text className="text-2xl font-black text-gray-900">
+                  {profile?.weight_kg || '--'}
+                  <Text className="text-[12px] text-gray-400 font-bold"> kg</Text>
+                </Text>
+              </TouchableOpacity>
+
+              <View className="w-[1px] h-10 bg-gray-200" />
+
+              <View className="items-center flex-1">
+                <View className="flex-row items-center mb-1">
+                  <Flame color="#FF5722" size={14} fill="#FF5722" />
+                  <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-widest">
+                    Streak
+                  </Text>
+                </View>
+                <Text className="text-2xl font-black text-gray-900">
+                  {stats.streak || 0}
+                  <Text className="text-[12px] text-gray-400 font-bold"> days</Text>
+                </Text>
+              </View>
+            </View>
+          </FadeInView>
+
+          {/* HEALTH CONNECT INTEGRATION */}
+          <FadeInView
+            delay={300}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 20 }}
+            ready={!loading}
+          >
+            {healthConnectAvailable && profile?.google_fit_connected ? (
+              <View className="bg-green-50 rounded-[32px] p-6 border border-green-200 shadow-lg shadow-green-100/30">
+                <View className="flex-row items-center justify-between mb-4">
+                  <View className="flex-row items-center">
+                    <View className="bg-green-500/10 p-3 rounded-xl">
+                      <Heart color="#10B981" size={20} fill="#10B98133" />
+                    </View>
+                    <View className="ml-3">
+                      <Text className="text-xs font-black text-green-600 uppercase tracking-widest mb-1">
+                        Health Connect
+                      </Text>
+                      <View className="flex-row items-center">
+                        <CheckCircle2 color="#10B981" size={14} />
+                        <Text className="text-[13px] font-bold text-green-700 ml-1.5">
+                          Successfully Connected
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+
+                <View className="bg-white/70 rounded-2xl p-4 flex-row items-center justify-between mt-2">
+                  <View className="items-center flex-1">
+                    <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">
+                      Steps
+                    </Text>
+                    <Text className="text-xl font-black text-gray-900">
+                      {Number(healthConnectData.daily_steps || 0).toLocaleString()}
+                    </Text>
+                  </View>
+                  <View className="w-[1px] h-12 bg-gray-200" />
+                  <View className="items-center flex-1">
+                    <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">
+                      Calories
+                    </Text>
+                    <Text className="text-xl font-black text-gray-900">
+                      {Number(healthConnectData.daily_calories || 0)}
+                    </Text>
+                  </View>
+                  <View className="w-[1px] h-12 bg-gray-200" />
+                  <View className="items-center flex-1">
+                    <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">
+                      Distance
+                    </Text>
+                    <Text className="text-xl font-black text-gray-900">
+                      {Number(healthConnectData.daily_distance || 0).toFixed(2)} km
+                    </Text>
+                  </View>
+                </View>
+              </View>
+            ) : healthConnectAvailable ? (
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={handleHealthConnectConnect}
+                disabled={healthConnectConnecting}
+                className="bg-blue-50 rounded-[32px] p-6 border border-blue-200"
+              >
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-row items-center flex-1">
+                    <View className="bg-blue-500/10 p-3 rounded-xl">
+                      <Heart color="#3B82F6" size={20} fill="#3B82F633" />
+                    </View>
+                    <View className="ml-3 flex-1">
+                      <Text className="text-xs font-black text-blue-600 uppercase tracking-widest mb-1">
+                        Health Data
+                      </Text>
+                      <Text className="text-sm font-bold text-blue-900">Connect Health Connect</Text>
+                    </View>
+                  </View>
+                  {healthConnectConnecting ? (
+                    <ActivityIndicator color="#3B82F6" />
+                  ) : (
+                    <ChevronRight color="#3B82F6" size={20} />
+                  )}
+                </View>
+              </TouchableOpacity>
+            ) : (
+              <View className="bg-amber-50 rounded-[32px] p-4 border border-amber-200">
+                <View className="flex-row items-center">
+                  <View className="bg-amber-500/10 p-2 rounded-xl">
+                    <Heart color="#F59E0B" size={16} fill="#F59E0B33" />
+                  </View>
+                  <Text className="text-[10px] font-black text-amber-700 uppercase tracking-wider ml-3 flex-1" numberOfLines={1}>
+                    Health Connect: Unavailable
+                  </Text>
+                </View>
+              </View>
+            )}
+          </FadeInView>
+
+          {/* PREMIUM UPGRADE BANNER */}
+          {!isPremium && (
+            <FadeInView
+              delay={400}
+              trigger={refreshKey}
+              style={{ paddingHorizontal: 24, marginTop: 24 }}
+              ready={!loading}
+            >
+              <TouchableOpacity activeOpacity={0.85} 
+                onPress={handleUpgrade}
+                className="bg-[#FF5722] rounded-[32px] p-6 shadow-2xl shadow-orange-500/40"
+              >
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-1 pr-3">
+                    <View
+                      style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
+                      className="self-start px-3 py-1 rounded-full mb-2"
+                    >
+                      <Text className="text-white font-black text-[10px] uppercase">
+                        7 Days Free Trial
+                      </Text>
+                    </View>
+                    <Text className="text-white font-black text-2xl">Unlock Premium</Text>
+                    <Text
+                      className="font-medium text-xs mt-1"
+                      style={{ color: 'rgba(255, 255, 255, 0.9)' }}
+                    >
+                      Smart AI, Pro Analytics & Ad-Free
+                    </Text>
+                  </View>
+                  <View
+                    style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
+                    className="p-4 rounded-full"
+                  >
+                    <Crown color="white" size={32} />
+                  </View>
+                </View>
+              </TouchableOpacity>
+            </FadeInView>
+          )}
+
+          {/* MY TRAINERS */}
+          <FadeInView
+            delay={500}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 32 }}
+            ready={!loading}
+          >
+            <View className="flex-row justify-between items-center mb-5">
+              <Text className="text-2xl font-black text-gray-900 tracking-tight">My Trainers</Text>
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={() => navigation.navigate('Trainers')}
+                className="flex-row items-center"
+              >
+                <Text className="text-[#FF5722] font-black text-xs mr-1 uppercase">Find More</Text>
+                <ChevronRight color="#FF5722" size={14} />
+              </TouchableOpacity>
+            </View>
+
+            <View>
+              {trainersLoading ? (
+                <View className="py-10 items-center justify-center bg-gray-50 rounded-[32px] border border-gray-100">
+                  <ActivityIndicator color="#FF5722" />
+                  <Text className="text-gray-400 font-bold mt-4">Loading trainers...</Text>
+                </View>
+              ) : trainersError ? (
+                <View className="py-10 items-center justify-center bg-red-50 rounded-[32px] border border-red-100">
+                  <AlertCircle color="#EF4444" size={32} />
+                  <Text className="text-red-600 font-black mt-4 uppercase text-[10px] tracking-widest">
+                    Connection Error
+                  </Text>
+                  <TouchableOpacity activeOpacity={0.85}  onPress={() => fetchProfile(true)} className="mt-2">
+                    <Text className="text-gray-400 font-bold text-xs">Try again</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : trainers.length === 0 ? (
+                <View className="py-5 items-center justify-center bg-gray-50 rounded-[32px] border border-dashed border-gray-200">
+                  <View className="flex-row items-center mb-1">
+                    <Users color="#D1D5DB" size={24} />
+                    <Text className="text-gray-900 font-black text-lg ml-2">No Trainers</Text>
+                  </View>
+                  <Text className="text-gray-400 font-medium text-xs text-center px-8 mb-3">
+                    Find your trainer and start an expert program.
+                  </Text>
+                  <TouchableOpacity activeOpacity={0.85}
+                    onPress={() => navigation.navigate('Trainers')}
+                    className="bg-white border border-gray-200 px-6 py-2 rounded-2xl"
+                  >
+                    <Text className="text-[#FF5722] font-black text-xs uppercase tracking-widest">
+                      Find Your Trainer
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                trainers.map((trainer, index) => (
+                  <FadeInView
+                    key={trainer.id}
+                    delay={550 + index * 80}
+                    trigger={refreshKey}
+                    ready={!loading}
+                  >
+                    <TouchableOpacity activeOpacity={0.85} 
+                      onPress={() => navigation.navigate('TrainerDetail', { trainer })}
+                      className="bg-white border border-gray-100 rounded-[32px] p-4 flex-row items-center shadow-xl shadow-gray-100/50 mb-4"
+                    >
+                      <Image source={{ uri: trainer.image }} className="w-16 h-16 rounded-2xl shrink-0" />
+                      <View className="ml-4 flex-1 pr-2">
+                        <Text className="text-gray-900 font-black text-lg" numberOfLines={1}>
+                          {trainer.name}
+                        </Text>
+                        <View className="flex-row items-center mt-0.5">
+                          <View
+                            className={`px-2 py-0.5 rounded-md mr-2 shrink-0 ${
+                              trainer.status === 'Active' ? 'bg-green-100' : 'bg-gray-100'
+                            }`}
+                          >
+                            <Text
+                              className={`text-[10px] font-black uppercase tracking-widest ${
+                                trainer.status === 'Active' ? 'text-green-600' : 'text-gray-500'
+                              }`}
+                            >
+                              {trainer.status}
+                            </Text>
+                          </View>
+                          <Text className="text-gray-400 font-medium text-xs flex-1" numberOfLines={1}>
+                            {trainer.specialty}
+                          </Text>
+                        </View>
+                      </View>
+                      <ChevronRight color="#D1D5DB" size={20} className="shrink-0" />
+                    </TouchableOpacity>
+                  </FadeInView>
+                ))
+              )}
+            </View>
+          </FadeInView>
+
+          {/* MY PROGRAMS */}
+          <FadeInView
+            delay={600}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 28 }}
+            ready={!loading}
+          >
+            <View className="flex-row justify-between items-center mb-5">
+              <Text className="text-2xl font-black text-gray-900 tracking-tight">My Programs</Text>
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={() => navigation.navigate('Trainers')}
+                className="flex-row items-center"
+              >
+                <Text className="text-[#FF5722] font-black text-xs mr-1 uppercase">Browse All</Text>
+                <ChevronRight color="#FF5722" size={14} />
+              </TouchableOpacity>
+            </View>
+
+            <View>
+              {programsLoading ? (
+                <ActivityIndicator color="#FF5722" />
+              ) : myPrograms.length === 0 ? (
+                <View className="py-5 items-center justify-center bg-gray-50 rounded-[32px] border border-dashed border-gray-200">
+                  <View className="bg-white p-3 rounded-2xl mb-2">
+                    <Play color="#D1D5DB" size={24} fill="#D1D5DB" />
+                  </View>
+                  <Text className="text-gray-400 font-bold text-xs">No active programs</Text>
+                </View>
+              ) : (
+                myPrograms.map((prog, index) => (
+                  <FadeInView
+                    key={prog.id}
+                    delay={650 + index * 80}
+                    trigger={refreshKey}
+                    ready={!loading}
+                  >
+                    <TouchableOpacity activeOpacity={0.85} 
+                      onPress={() => navigation.navigate('VideoPlayer', { program: prog })}
+                      className="bg-gray-900 rounded-[32px] p-6 mb-4 flex-row items-center shadow-xl shadow-black/20"
+                    >
+                      <View className="bg-[#FF5722] p-3 rounded-2xl mr-4 shrink-0">
+                        <Play color="white" size={20} fill="white" />
+                      </View>
+                      <View className="flex-1 pr-3">
+                        <Text className="text-white font-black text-base leading-tight mb-0.5" numberOfLines={2}>
+                          {prog.title}
+                        </Text>
+                        <Text className="text-white/50 font-bold text-[10px] uppercase tracking-widest">
+                          By {prog.trainer_profiles?.profiles?.first_name || 'Trainer'}
+                        </Text>
+                      </View>
+                      <View className="bg-white/10 p-2 rounded-full shrink-0">
+                        <ChevronRight color="white" size={16} />
+                      </View>
+                    </TouchableOpacity>
+                  </FadeInView>
+                ))
+              )}
+            </View>
+          </FadeInView>
+
+          {/* PERFORMANCE ANALYTICS & BODY WEIGHT LOGGER */}
+          <FadeInView
+            delay={700}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 28 }}
+            ready={!loading}
+          >
+            <View className="flex-row items-center justify-between mb-5">
+              <Text
+                className="text-xl font-black text-gray-900 tracking-tight flex-1 mr-3"
+                numberOfLines={1}
+              >
+                Analytics
+              </Text>
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={handleOpenAnalyticsOrUpgrade}
+                className="flex-row items-center bg-orange-50 px-3 py-1.5 rounded-full border border-orange-100 shrink-0"
+              >
+                {!isPremium && <Lock color="#FF5722" size={11} />}
+                <Text className="text-[#FF5722] font-black text-[11px] uppercase ml-1 mr-0.5">
+                  {isPremium ? 'Open Hub' : 'Pro Hub'}
+                </Text>
+                <ChevronRight color="#FF5722" size={13} />
+              </TouchableOpacity>
+            </View>
+
+            <View className="flex-row justify-between mb-3.5">
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={handleOpenAnalyticsOrUpgrade}
+                
+                className="flex-1 bg-white p-5 rounded-[28px] border border-gray-100 shadow-xl shadow-gray-100/50 mr-2"
+              >
+                <View className="flex-row items-center justify-between mb-3">
+                  <View className="bg-blue-500/10 p-3 rounded-2xl">
+                    <TrendingUp color="#3B82F6" size={22} />
+                  </View>
+                  <View
+                    className={`px-2 py-1 rounded-lg ${
+                      isPremium ? 'bg-blue-50' : 'bg-orange-50'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[9px] font-black uppercase tracking-widest ${
+                        isPremium ? 'text-blue-600' : 'text-[#FF5722]'
+                      }`}
+                    >
+                      {isPremium ? '6W Live' : 'Pro'}
+                    </Text>
+                  </View>
+                </View>
+                <Text className="text-xl font-black text-gray-900" numberOfLines={1}>
+                  {sixWeekVolume.toLocaleString()} kg
+                </Text>
+                <Text className="text-gray-900 font-black text-xs mt-1">Volume Growth</Text>
+                <Text className="text-gray-400 text-[10px] font-bold uppercase tracking-widest mt-0.5">
+                  6-Week Tonnage
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleOpenAnalyticsOrUpgrade}
+                activeOpacity={0.85}
+                className="flex-1 bg-white p-5 rounded-[28px] border border-gray-100 shadow-xl shadow-gray-100/50 ml-2"
+              >
+                <View className="flex-row items-center justify-between mb-3">
+                  <View className="bg-green-500/10 p-3 rounded-2xl">
+                    <Activity color="#22C55E" size={22} />
+                  </View>
+                  <View
+                    className={`px-2 py-1 rounded-lg ${
+                      isPremium ? 'bg-green-50' : 'bg-orange-50'
+                    }`}
+                  >
+                    <Text
+                      className={`text-[9px] font-black uppercase tracking-widest ${
+                        isPremium ? 'text-green-600' : 'text-[#FF5722]'
+                      }`}
+                    >
+                      {isPremium ? '30D Score' : 'Pro'}
+                    </Text>
+                  </View>
+                </View>
+                <Text className="text-xl font-black text-gray-900">
+                  {analytics?.consistencyScore ?? 0}%
+                </Text>
+                <Text className="text-gray-900 font-black text-xs mt-1">Consistency</Text>
+                <Text className="text-gray-400 text-[10px] font-bold uppercase tracking-widest mt-0.5">
+                  Monthly Target
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* LOG BODY WEIGHT BUTTON (AVAILABLE TO ALL USERS) */}
+            <TouchableOpacity
+              onPress={openWeightLoggerModal}
+              activeOpacity={0.85}
+              className="bg-gray-900 rounded-[28px] p-5 flex-row items-center justify-between shadow-lg shadow-black/15"
+            >
+              <View className="flex-row items-center flex-1">
+                <View className="bg-[#FF5722] p-3 rounded-2xl mr-4">
+                  <Scale color="white" size={20} />
+                </View>
+                <View className="flex-1 pr-2">
+                  <Text className="text-white font-black text-base">Log Body Weight</Text>
+                  <Text className="text-white/60 font-bold text-[10px] uppercase tracking-wider mt-0.5" numberOfLines={1}>
+                    {profile?.weight_kg ? `${profile.weight_kg} kg` : '-- kg'} • Auto TDEE
+                  </Text>
+                </View>
+              </View>
+              <View className="bg-white/15 px-3.5 py-2 rounded-xl flex-row items-center">
+                <Plus color="white" size={14} />
+                <Text className="text-white font-black text-[10px] uppercase tracking-widest ml-1">
+                  Log
+                </Text>
+              </View>
+            </TouchableOpacity>
+          </FadeInView>
+
+          {/* ADMOB BANNER */}
+          <View className="px-6 mt-6">
+            <AdBanner isPremium={isPremium} extraClass="mb-2" />
+          </View>
+
+          {/* ACCOUNT & DATA (GOOGLE PLAY MANDATORY DELETION) */}
+          <FadeInView
+            delay={800}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 20, marginBottom: 28 }}
+            ready={!loading}
+          >
+            <Text className="text-gray-400 font-black text-[10px] uppercase tracking-[3px] mb-3 ml-1">
+              Account & Data
+            </Text>
+            <View className="bg-gray-50 rounded-[28px] p-5 border border-gray-100">
+              <View className="flex-row items-center justify-between">
+                <View className="flex-row items-center flex-1 pr-3">
+                  <View className="bg-red-500/10 p-3 rounded-2xl mr-3.5">
+                    <Trash2 color="#EF4444" size={18} />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-gray-900 font-black text-sm">Delete Account</Text>
+                    <Text className="text-gray-400 font-medium text-xs mt-0.5">
+                      Permanently erase your account, workouts, and personal data.
+                    </Text>
+                  </View>
+                </View>
+                <TouchableOpacity activeOpacity={0.85}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    setDeleteConfirmText('');
+                    setShowDeleteAccountModal(true);
+                  }}
+                  className="bg-red-50 border border-red-200 px-4 py-2.5 rounded-xl"
+                >
+                  <Text className="text-red-600 font-black text-[10px] uppercase tracking-widest">
+                    Delete
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </FadeInView>
+
+          {/* FOOTER LINKS */}
+          <FadeInView delay={900} trigger={refreshKey} ready={!loading}>
+            <View className="pb-6 items-center">
+              <View className="flex-row items-center justify-center mb-3">
+                <TouchableOpacity activeOpacity={0.85} 
+                  onPress={() => Linking.openURL('https://gymgo.milanwebportal.com/privacy.html')}
+                  className="mx-4"
+                >
+                  <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">
+                    Privacy
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity activeOpacity={0.85}
+                  onPress={() => Linking.openURL('https://gymgo.milanwebportal.com/terms.html')}
+                  className="mx-4"
+                >
+                  <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">
+                    Terms
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity activeOpacity={0.85} 
+                  onPress={() => Linking.openURL('https://gymgo.milanwebportal.com/support.html')}
+                  className="mx-4"
+                >
+                  <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">
+                    Support
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              <View className="items-center">
+                <Text className="text-gray-400 font-bold text-[10px] mb-1">Version 1.0.0</Text>
+                <Text className="text-gray-400 font-bold text-[10px]">
+                  Copyright 2026 milanwebportal.com
+                </Text>
+              </View>
+            </View>
+          </FadeInView>
+        </ScrollView>
+      )}
+
+      {/* PRO PERFORMANCE ANALYTICS MODAL */}
+      <Modal
+        visible={showAnalyticsModal}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setShowAnalyticsModal(false)}
+      >
+        <SafeAreaView className="flex-1 bg-gray-50" edges={['top', 'bottom']}>
+          <View className="bg-white px-6 py-4 border-b border-gray-100 flex-row items-center justify-between">
+            <View className="flex-1 pr-3">
+              <View className="flex-row items-center">
+                <BarChart3 color="#FF5722" size={16} />
+                <Text className="text-[#FF5722] font-black text-[10px] uppercase tracking-[2px] ml-1.5">
+                  Pro Performance Lab
+                </Text>
+              </View>
+              <Text className="text-2xl font-black text-gray-900 tracking-tight mt-0.5" numberOfLines={1}>
+                Analytics & Recovery
+              </Text>
+            </View>
+            <TouchableOpacity activeOpacity={0.85}
+              onPress={() => setShowAnalyticsModal(false)}
+              className="bg-gray-100 p-3 rounded-2xl shrink-0"
+            >
+              <X color="#111827" size={20} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView
+            className="flex-1 px-5"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingTop: 18, paddingBottom: 36 }}
+          >
+            {/* SUMMARY KPI ROW */}
+            <View className="flex-row justify-between mb-5">
+              <View className="flex-1 bg-white rounded-2xl p-4 border border-gray-100 mr-1.5">
+                <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest">
+                  6W Tonnage
+                </Text>
+                <Text className="text-gray-900 font-black text-base mt-1" numberOfLines={1}>
+                  {sixWeekVolume.toLocaleString()} kg
+                </Text>
+              </View>
+              <View className="flex-1 bg-white rounded-2xl p-4 border border-gray-100 mx-1.5">
+                <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest">
+                  Consistency
+                </Text>
+                <Text className="text-gray-900 font-black text-base mt-1">
+                  {analytics?.consistencyScore ?? 0}%
+                </Text>
+              </View>
+              <View className="flex-1 bg-white rounded-2xl p-4 border border-gray-100 ml-1.5">
+                <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest">
+                  Active Streak
+                </Text>
+                <Text className="text-gray-900 font-black text-base mt-1">
+                  {analytics?.streakDays ?? 0} days
+                </Text>
+              </View>
+            </View>
+
+            {/* 1. 6-WEEK VOLUME GROWTH BAR CHART */}
+            <View className="bg-white rounded-[28px] p-5 border border-gray-100 mb-5 overflow-hidden">
+              <View className="flex-row items-center justify-between mb-3">
+                <View className="flex-1 pr-2">
+                  <Text className="text-gray-900 font-black text-lg tracking-tight" numberOfLines={1}>
+                    6-Week Volume Growth
+                  </Text>
+                  <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mt-0.5">
+                    Weekly Working Load (kg)
+                  </Text>
+                </View>
+                <View className="bg-orange-50 px-3 py-1.5 rounded-xl shrink-0">
+                  <Text className="text-[#FF5722] font-black text-[10px] uppercase tracking-widest">
+                    {stats.workouts} Sessions
+                  </Text>
+                </View>
+              </View>
+
+              <View className="items-center overflow-hidden">
+                <BarChart
+                  data={{
+                    labels: safeVolumeLabels,
+                    datasets: [{ data: safeVolumeValues }],
+                  }}
+                  width={chartWidth}
+                  height={205}
+                  fromZero
+                  yAxisLabel=""
+                  yAxisSuffix=""
+                  chartConfig={volumeChartConfig}
+                  style={{ borderRadius: 16, marginLeft: -8 }}
+                />
+              </View>
+
+              {sixWeekVolume === 0 && (
+                <Text className="text-gray-400 font-medium text-xs text-center mt-2">
+                  Complete workouts with logged sets to populate weekly tonnage bars.
+                </Text>
+              )}
+            </View>
+
+            {/* 2. BODY WEIGHT TREND CHART */}
+            <View className="bg-white rounded-[28px] p-5 border border-gray-100 mb-5 overflow-hidden">
+              <View className="flex-row items-center justify-between mb-3">
+                <View className="flex-1 pr-2">
+                  <Text className="text-gray-900 font-black text-lg tracking-tight">
+                    Body Weight Trend
+                  </Text>
+                  <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mt-0.5">
+                    Recent Check-In Trajectory
+                  </Text>
+                </View>
+                <TouchableOpacity activeOpacity={0.85} 
+                  onPress={() => {
+                    setShowAnalyticsModal(false);
+                    setTimeout(() => {
+                      openWeightLoggerModal();
+                    }, 220);
+                  }}
+                  className="bg-blue-50 px-3 py-2 rounded-xl flex-row items-center"
+                >
+                  <Plus color="#2563EB" size={12} />
+                  <Text className="text-blue-600 font-black text-[10px] uppercase tracking-widest ml-1">
+                    Log Weight
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {hasWeightTrendChart ? (
+                <View>
+                  <View className="flex-row items-center mb-3 bg-gray-50 rounded-2xl p-3 justify-between">
+                    <View>
+                      <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest">
+                        Start
+                      </Text>
+                      <Text className="text-gray-900 font-black text-sm mt-0.5">
+                        {rawWeightPairs[0].value} kg
+                      </Text>
+                    </View>
+                    <View>
+                      <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest">
+                        Latest
+                      </Text>
+                      <Text className="text-gray-900 font-black text-sm mt-0.5">
+                        {rawWeightPairs[rawWeightPairs.length - 1].value} kg
+                      </Text>
+                    </View>
+                    <View>
+                      <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest">
+                        Net Change
+                      </Text>
+                      <Text
+                        className={`font-black text-sm mt-0.5 ${
+                          weightDelta > 0
+                            ? 'text-blue-600'
+                            : weightDelta < 0
+                            ? 'text-green-600'
+                            : 'text-gray-700'
+                        }`}
+                      >
+                        {weightDelta > 0 ? `+${weightDelta}` : weightDelta} kg
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View className="items-center overflow-hidden">
+                    <LineChart
+                      data={{
+                        labels: rawWeightPairs.map((pt) => pt.label),
+                        datasets: [
+                          {
+                            data: rawWeightPairs.map((pt) => pt.value),
+                            strokeWidth: 3,
+                          },
+                        ],
+                      }}
+                      width={chartWidth}
+                      height={195}
+                      yAxisLabel=""
+                      yAxisSuffix=" kg"
+                      bezier={rawWeightPairs.length >= 3}
+                      chartConfig={weightChartConfig}
+                      style={{ borderRadius: 16, marginLeft: -8 }}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <View className="bg-gray-50 rounded-2xl p-5 items-center border border-dashed border-gray-200">
+                  <Scale color="#94A3B8" size={26} />
+                  <Text className="text-gray-900 font-black text-base mt-2">
+                    Baseline:{' '}
+                    {rawWeightPairs[0]?.value
+                      ? `${rawWeightPairs[0].value} kg`
+                      : profile?.weight_kg
+                      ? `${profile.weight_kg} kg`
+                      : '-- kg'}
+                  </Text>
+                  <Text className="text-gray-500 font-medium text-xs text-center mt-1.5 leading-5">
+                    Log at least 2 body weight check-ins to unlock your trend curve and adaptive TDEE calibration.
+                  </Text>
                 </View>
               )}
             </View>
 
-            <View className="ml-6 flex-1">
-              <Text className="text-2xl font-black text-gray-900 tracking-tight mb-2" numberOfLines={1}>
-                {profile?.first_name ? `${profile.first_name} ${profile.last_name || ''}` : 'Elite Athlete'}
-              </Text>
-
-              <View className="flex-row items-center">
-                <View className={`h-7 px-2.5 rounded-lg justify-center mr-2 ${isPremium ? 'bg-orange-500' : 'bg-gray-100'}`}>
-                  <Text className={`text-[10px] font-black uppercase tracking-widest ${isPremium ? 'text-white' : 'text-gray-400'}`}>
-                    {isPremium ? 'PREMIUM ACCOUNT' : 'FREE ACCOUNT'}
+            {/* 3. ESTIMATED 1RM STRENGTH LEADERBOARD */}
+            <View className="bg-white rounded-[28px] p-5 border border-gray-100 mb-5">
+              <View className="flex-row items-center justify-between mb-4">
+                <View className="flex-1 pr-2">
+                  <Text className="text-gray-900 font-black text-lg tracking-tight" numberOfLines={1}>
+                    Estimated 1RM Leaderboard
+                  </Text>
+                  <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mt-0.5">
+                    Top 5 Lifts
                   </Text>
                 </View>
-
-                <TouchableOpacity
-                  onPress={() => setShowEditModal(true)}
-                  className="h-7 px-3 rounded-lg border border-gray-100 bg-gray-50 flex-row items-center justify-center"
-                >
-                  <Edit3 color="#6B7280" size={10} />
-                  <Text className="text-[10px] font-black text-gray-400 ml-1.5 uppercase tracking-widest">EDIT</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          </View>
-        </FadeInView>
-
-        <FadeInView delay={250} trigger={refreshKey} style={{ paddingHorizontal: 24, marginTop: 16 }} ready={!loading}>
-          <View className="bg-gray-50/80 rounded-[32px] px-2 py-4 flex-row items-center justify-between border border-gray-100 shadow-xl shadow-gray-100/30">
-            <View className="items-center flex-1">
-              <View className="flex-row items-center mb-1">
-                <MoveVertical color="#FF5722" size={14} />
-                <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-widest">Height</Text>
-              </View>
-              <Text className="text-2xl font-black text-gray-900">
-                {profile?.height_cm || '—'}
-                <Text className="text-[12px] text-gray-400 font-bold ml-1.5"> cm</Text>
-              </Text>
-            </View>
-
-            <View className="w-[1px] h-10 bg-gray-200" />
-
-            <View className="items-center flex-1">
-              <View className="flex-row items-center mb-1">
-                <Scale color="#FF5722" size={14} />
-                <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-widest">Weight</Text>
-              </View>
-              <Text className="text-2xl font-black text-gray-900">
-                {profile?.weight_kg || '—'}
-                <Text className="text-[12px] text-gray-400 font-bold ml-1.5"> kg</Text>
-              </Text>
-            </View>
-
-            <View className="w-[1px] h-10 bg-gray-200" />
-
-            <View className="items-center flex-1">
-              <View className="flex-row items-center mb-1">
-                <Flame color="#FF5722" size={14} fill="#FF5722" />
-                <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-widest">Streak</Text>
-              </View>
-              <Text className="text-2xl font-black text-gray-900">
-                {stats.streak || '0'}
-                <Text className="text-[12px] text-gray-400 font-bold ml-1.5"> days</Text>
-              </Text>
-            </View>
-          </View>
-        </FadeInView>
-
-        <FadeInView delay={400} trigger={refreshKey} style={{ paddingHorizontal: 24, marginTop: 20 }} ready={!loading}>
-          {healthConnectAvailable && profile?.google_fit_connected ? (
-            <View className="bg-gradient-to-r from-green-50 to-green-50/50 rounded-[32px] p-6 border border-green-200 shadow-lg shadow-green-100/30">
-              <View className="flex-row items-center justify-between mb-4">
-                <View className="flex-row items-center">
-                  <View className="bg-green-500/10 p-3 rounded-xl">
-                    <Heart color="#10B981" size={20} fill="#10B98133" />
-                  </View>
-                  <View className="ml-3">
-                    <Text className="text-xs font-black text-green-600 uppercase tracking-widest mb-1">Health Connect</Text>
-                    <View className="flex-row items-center">
-                      <CheckCircle2 color="#10B981" size={14} fill="#10B981" />
-                      <Text className="text-[13px] font-bold text-green-700 ml-1.5">Successfully Connected</Text>
-                    </View>
-                  </View>
+                <View className="bg-amber-50 p-2.5 rounded-xl shrink-0">
+                  <Award color="#F59E0B" size={18} />
                 </View>
               </View>
 
-              <View className="bg-white/60 rounded-2xl p-4 flex-row items-center justify-between mt-3">
-                <View className="items-center flex-1">
-                  <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">Today's Steps</Text>
-                  <Text className="text-xl font-black text-gray-900">{healthConnectData.daily_steps?.toLocaleString() || '0'}</Text>
+              {topPRs.length === 0 ? (
+                <View className="bg-gray-50 rounded-2xl p-5 items-center border border-dashed border-gray-200">
+                  <Text className="text-gray-500 font-medium text-xs text-center">
+                    Log weighted working sets during your workouts to rank your top strength PRs.
+                  </Text>
                 </View>
-                <View className="w-[1px] h-12 bg-gray-200" />
-                <View className="items-center flex-1">
-                  <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">Calories</Text>
-                  <Text className="text-xl font-black text-gray-900">{healthConnectData.daily_calories || '0'}</Text>
-                </View>
-                <View className="w-[1px] h-12 bg-gray-200" />
-                <View className="items-center flex-1">
-                  <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">Distance</Text>
-                  <Text className="text-xl font-black text-gray-900">{healthConnectData.daily_distance?.toFixed(2) || '0'} km</Text>
-                </View>
-              </View>
-            </View>
-          ) : healthConnectAvailable ? (
-            <TouchableOpacity
-              onPress={handleHealthConnectConnect}
-              disabled={healthConnectConnecting}
-              className="bg-blue-50 rounded-[32px] p-6 border border-blue-200 active:scale-95 transition-transform"
-            >
-              <View className="flex-row items-center justify-between">
-                <View className="flex-row items-center flex-1">
-                  <View className="bg-blue-500/10 p-3 rounded-xl">
-                    <Heart color="#3B82F6" size={20} fill="#3B82F633" />
-                  </View>
-                  <View className="ml-3 flex-1">
-                    <Text className="text-xs font-black text-blue-600 uppercase tracking-widest mb-1">Health Data</Text>
-                    <Text className="text-sm font-bold text-blue-900">Connect Health Connect</Text>
-                  </View>
-                </View>
-                {healthConnectConnecting && (
-                  <ActivityIndicator color="#3B82F6" />
-                )}
-                {!healthConnectConnecting && (
-                  <ChevronRight color="#3B82F6" size={20} />
-                )}
-              </View>
-            </TouchableOpacity>
-          ) : (
-            <View className="bg-amber-50 rounded-[32px] p-4 border border-amber-200">
-              <View className="flex-row items-center">
-                <View className="bg-amber-500/10 p-2 rounded-xl">
-                  <Heart color="#F59E0B" size={16} fill="#F59E0B33" />
-                </View>
-                <Text className="text-[10px] font-black text-amber-700 uppercase tracking-widest ml-3">Health Connect: Unavailable</Text>
-              </View>
-            </View>
-          )}
-        </FadeInView>
-
-        {!isPremium && (
-          <FadeInView delay={550} trigger={refreshKey} style={{ paddingHorizontal: 24, marginTop: 24 }} ready={!loading}>
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Premium')}
-              className="bg-[#FF5722] rounded-[32px] p-6 shadow-2xl shadow-orange-500/40 active:scale-95 transition-transform"
-            >
-              <View className="flex-row items-center justify-between">
-                <View className="flex-1">
-                  <View style={{ backgroundColor: 'rgba(255,255,255,0.2)' }} className="self-start px-3 py-1 rounded-full mb-2">
-                    <Text className="text-white font-black text-[10px] uppercase">7 Days Free Trial</Text>
-                  </View>
-                  <Text className="text-white font-black text-2xl">Unlock Premium</Text>
-                  <Text className="text-white/70 font-medium text-xs mt-1">AI Coach, Pro Plans & Analytics.</Text>
-                </View>
-                <View style={{ backgroundColor: 'rgba(255,255,255,0.2)' }} className="p-4 rounded-full">
-                  <Crown color="white" size={32} />
-                </View>
-              </View>
-            </TouchableOpacity>
-          </FadeInView>
-        )}
-
-        <FadeInView delay={700} trigger={refreshKey} style={{ paddingHorizontal: 24, marginTop: 32 }} ready={!loading}>
-          <View className="flex-row justify-between items-center mb-6">
-            <Text className="text-2xl font-black text-gray-900 tracking-tight">My Trainers</Text>
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Trainers')}
-              className="flex-row items-center"
-            >
-              <Text className="text-[#FF5722] font-black text-xs mr-1 uppercase">Find More</Text>
-              <ChevronRight color="#FF5722" size={14} />
-            </TouchableOpacity>
-          </View>
-          <View className="space-y-4">
-            {trainersLoading ? (
-              <View className="py-10 items-center justify-center bg-gray-50 rounded-[32px] border border-gray-100">
-                <ActivityIndicator color="#FF5722" />
-                <Text className="text-gray-400 font-bold mt-4">Loading trainers...</Text>
-              </View>
-            ) : trainersError ? (
-              <View className="py-10 items-center justify-center bg-red-50 rounded-[32px] border border-red-100">
-                <AlertCircle color="#EF4444" size={32} />
-                <Text className="text-red-600 font-black mt-4 uppercase text-[10px] tracking-widest">Connection Error</Text>
-                <TouchableOpacity onPress={() => fetchProfile()} className="mt-2"><Text className="text-gray-400 font-bold text-xs">Try again</Text></TouchableOpacity>
-              </View>
-            ) : trainers.length === 0 ? (
-              <View className="py-5 items-center justify-center bg-gray-50 rounded-[32px] border border-dashed border-gray-200">
-                <View className="flex-row items-center mb-1">
-                  <Users color="#D1D5DB" size={24} />
-                  <Text className="text-gray-900 font-black text-lg ml-2">No Trainers</Text>
-                </View>
-                <Text className="text-gray-400 font-medium text-xs text-center px-8 mb-3">Find your trainer and start an expert program.</Text>
-                <TouchableOpacity
-                  onPress={() => navigation.navigate('Trainers')}
-                  className="bg-white border border-gray-200 px-6 py-2 rounded-2xl"
-                >
-                  <Text className="text-[#FF5722] font-black text-xs uppercase tracking-widest">Find Your Trainer</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              trainers.map((trainer, index) => (
-                <FadeInView key={trainer.id} delay={650 + (index * 100)} trigger={refreshKey} ready={!loading}>
-                  <TouchableOpacity 
-                    onPress={() => navigation.navigate('TrainerDetail', { trainer: trainer })}
-                    className="bg-white border border-gray-100 rounded-[32px] p-4 flex-row items-center shadow-xl shadow-gray-100/50 mb-4"
+              ) : (
+                topPRs.map((lift, idx) => (
+                  <View
+                    key={`${lift.name}-${idx}`}
+                    className={`flex-row items-center justify-between py-3.5 ${
+                      idx < topPRs.length - 1 ? 'border-b border-gray-100' : ''
+                    }`}
                   >
-                    <Image
-                      source={{ uri: trainer.image }}
-                      className="w-16 h-16 rounded-2xl"
-                    />
-                    <View className="ml-4 flex-1">
-                      <Text className="text-gray-900 font-black text-lg">{trainer.name}</Text>
-                      <View className="flex-row items-center mt-0.5">
-                        <View className={`px-2 py-0.5 rounded-md mr-2 ${trainer.status === 'Active' ? 'bg-green-100' : 'bg-gray-100'}`}>
-                          <Text className={`text-[10px] font-black uppercase tracking-widest ${trainer.status === 'Active' ? 'text-green-600' : 'text-gray-500'}`}>
-                            {trainer.status}
-                          </Text>
-                        </View>
-                        <Text className="text-gray-400 font-medium text-xs">{trainer.specialty}</Text>
+                    <View className="flex-row items-center flex-1 pr-3">
+                      <View
+                        className={`w-8 h-8 rounded-xl items-center justify-center mr-3 ${
+                          idx === 0 ? 'bg-[#FF5722]' : 'bg-gray-100'
+                        }`}
+                      >
+                        <Text
+                          className={`font-black text-xs ${
+                            idx === 0 ? 'text-white' : 'text-gray-600'
+                          }`}
+                        >
+                          #{idx + 1}
+                        </Text>
+                      </View>
+                      <View className="flex-1">
+                        <Text className="text-gray-900 font-black text-sm" numberOfLines={1}>
+                          {lift.name}
+                        </Text>
+                        <Text className="text-gray-400 font-bold text-[11px] mt-0.5">
+                          {lift.bestWeight} kg x {lift.bestReps}
+                        </Text>
                       </View>
                     </View>
-                    <ChevronRight color="#D1D5DB" size={20} />
-                  </TouchableOpacity>
-                </FadeInView>
-              ))
-            )}
-          </View>
-        </FadeInView>
 
-        <FadeInView delay={750} trigger={refreshKey} style={{ paddingHorizontal: 24, marginTop: 32 }} ready={!loading}>
-          <View className="flex-row justify-between items-center mb-6">
-            <Text className="text-2xl font-black text-gray-900 tracking-tight">My Programs</Text>
-            <TouchableOpacity
-              onPress={() => navigation.navigate('Trainers')}
-              className="flex-row items-center"
-            >
-              <Text className="text-[#FF5722] font-black text-xs mr-1 uppercase">Browse All</Text>
-              <ChevronRight color="#FF5722" size={14} />
-            </TouchableOpacity>
-          </View>
-          
-          <View className="space-y-4">
-            {programsLoading ? (
-              <ActivityIndicator color="#FF5722" />
-            ) : myPrograms.length === 0 ? (
-              <View className="py-5 items-center justify-center bg-gray-50 rounded-[32px] border border-dashed border-gray-200">
-                <View className="bg-white p-3 rounded-2xl mb-2">
-                  <Play color="#D1D5DB" size={24} fill="#D1D5DB" />
-                </View>
-                <Text className="text-gray-400 font-bold text-xs">No active programs</Text>
-              </View>
-            ) : (
-              myPrograms.map((prog, index) => (
-                <FadeInView key={prog.id} delay={850 + (index * 100)} trigger={refreshKey} ready={!loading}>
-                  <TouchableOpacity 
-                    onPress={() => navigation.navigate('VideoPlayer', { program: prog })}
-                    className="bg-gray-900 rounded-[32px] p-6 mb-4 flex-row items-center shadow-xl shadow-black/20"
-                  >
-                    <View className="bg-[#FF5722] p-3 rounded-2xl mr-4">
-                      <Play color="white" size={20} fill="white" />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-white font-black text-lg" numberOfLines={1}>{prog.title}</Text>
-                      <Text className="text-white/50 font-bold text-[10px] uppercase tracking-widest">
-                        By {prog.trainer_profiles?.profiles?.first_name || 'Coach'}
+                    <View className="bg-gray-900 px-3 py-2 rounded-xl items-end">
+                      <Text className="text-white/60 font-black text-[8px] uppercase tracking-widest">
+                        Est. 1RM
+                      </Text>
+                      <Text className="text-white font-black text-xs mt-0.5">
+                        {lift.est1RM} kg
                       </Text>
                     </View>
-                    <View className="bg-white/10 p-2 rounded-full">
-                      <ChevronRight color="white" size={16} />
+                  </View>
+                ))
+              )}
+            </View>
+
+            {/* 4. 96-HOUR MUSCLE RECOVERY MAP */}
+            <View className="bg-white rounded-[28px] p-5 border border-gray-100">
+              <Text className="text-gray-900 font-black text-lg tracking-tight">
+                96-Hour Muscle Recovery Map
+              </Text>
+              <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mt-0.5 mb-4">
+                Readiness Across All 10 Muscle Groups
+              </Text>
+
+              <View className="flex-row items-center justify-between bg-gray-50 rounded-2xl px-3.5 py-2.5 mb-4">
+                <View className="flex-row items-center">
+                  <View
+                    style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#10B981' }}
+                  />
+                  <Text className="text-gray-600 font-bold text-[10px] ml-1.5">
+                    Ready 80%+
+                  </Text>
+                </View>
+                <View className="flex-row items-center">
+                  <View
+                    style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#F59E0B' }}
+                  />
+                  <Text className="text-gray-600 font-bold text-[10px] ml-1.5">
+                    Mid 65-79%
+                  </Text>
+                </View>
+                <View className="flex-row items-center">
+                  <View
+                    style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#F43F5E' }}
+                  />
+                  <Text className="text-gray-600 font-bold text-[10px] ml-1.5">
+                    Low &lt;65%
+                  </Text>
+                </View>
+              </View>
+
+              {RECOVERY_MUSCLE_LIST.map((muscle, idx) => {
+                const rawPct = Number(muscleRecovery?.[muscle.key] ?? 100);
+                const pct = Number.isFinite(rawPct)
+                  ? Math.max(0, Math.min(100, Math.round(rawPct)))
+                  : 100;
+                const meta = getRecoveryMeta(pct);
+
+                return (
+                  <View
+                    key={muscle.key}
+                    className={idx < RECOVERY_MUSCLE_LIST.length - 1 ? 'mb-3.5' : ''}
+                  >
+                    <View className="flex-row items-center justify-between mb-1.5">
+                      <Text className="text-gray-900 font-black text-xs uppercase tracking-wider">
+                        {muscle.label}
+                      </Text>
+                      <View className="flex-row items-center">
+                        <View
+                          style={{ backgroundColor: meta.badgeBg }}
+                          className="px-2 py-0.5 rounded-md mr-2"
+                        >
+                          <Text
+                            style={{ color: meta.badgeText }}
+                            className="font-black text-[9px] uppercase tracking-widest"
+                          >
+                            {meta.status}
+                          </Text>
+                        </View>
+                        <Text className="text-gray-900 font-black text-xs w-10 text-right">
+                          {pct}%
+                        </Text>
+                      </View>
                     </View>
-                  </TouchableOpacity>
-                </FadeInView>
-              ))
-            )}
-          </View>
-        </FadeInView>
+                    <View className="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                      <View
+                        style={{
+                          width: `${pct}%`,
+                          height: '100%',
+                          backgroundColor: meta.barColor,
+                          borderRadius: 999,
+                        }}
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
 
-        <FadeInView delay={800} trigger={refreshKey} style={{ paddingHorizontal: 24, marginTop: 32, marginBottom: 32 }} ready={!loading}>
-          <Text className="text-2xl font-black text-gray-900 mb-6 tracking-tight">Performance Analytics</Text>
-          <View className="flex-row space-x-3">
-            <TouchableOpacity
-              onPress={() => !isPremium ? navigation.navigate('Premium') : showToast('Volume analytics coming soon!', 'success')}
-              className="flex-1 bg-white p-5 rounded-[32px] items-center border border-gray-100 shadow-xl shadow-gray-100/50"
-            >
-              <View className="bg-blue-500/10 p-3 rounded-2xl mb-2">
-                <TrendingUp color="#3B82F6" size={24} />
+      {/* QUICK BODY WEIGHT LOGGER MODAL */}
+      <Modal
+        visible={showWeightModal}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setShowWeightModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          className="flex-1 bg-black/60 justify-center items-center px-6"
+        >
+          <View className="bg-white w-full rounded-[32px] p-7 shadow-2xl shadow-black">
+            <View className="flex-row items-center justify-between mb-5">
+              <View className="flex-row items-center">
+                <View className="bg-orange-500/10 p-3 rounded-2xl mr-3">
+                  <Scale color="#FF5722" size={22} />
+                </View>
+                <View>
+                  <Text className="text-xl font-black text-gray-900">Log Body Weight</Text>
+                  <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest">
+                    Today ({getTodayDateString()})
+                  </Text>
+                </View>
               </View>
-              <Text className="text-gray-900 font-black text-sm text-center">Volume</Text>
-              <Text className="text-gray-500 text-[10px] font-bold uppercase tracking-widest text-center mt-1">Growth</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => !isPremium ? navigation.navigate('Premium') : showToast('Consistency score coming soon!', 'success')}
-              className="flex-1 bg-white p-5 rounded-[32px] items-center border border-gray-100 shadow-xl shadow-gray-100/50"
-            >
-              <View className="bg-green-500/10 p-3 rounded-2xl mb-2">
-                <Activity color="#22C55E" size={24} />
-              </View>
-              <Text className="text-gray-900 font-black text-sm text-center">Consistency</Text>
-              <Text className="text-gray-500 text-[10px] font-bold uppercase tracking-widest text-center mt-1">Monthly</Text>
-            </TouchableOpacity>
-          </View>
-        </FadeInView>
-
-        {/* Real AdMob Banner */}
-        {!isPremium && (
-          <View className="px-6">
-            <AdBanner extraClass="mb-4" />
-          </View>
-        )}
-
-        <FadeInView delay={1100} trigger={refreshKey} ready={!loading}>
-          <View className="pb-4 items-center">
-            <View className="flex-row items-center justify-center space-x-10 mb-3">
-              <TouchableOpacity onPress={() => Linking.openURL('https://milanwebportal.com/privacy')}>
-                <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">Privacy</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => Linking.openURL('https://milanwebportal.com/terms')}>
-                <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">Terms</Text>
-              </TouchableOpacity>
-              <TouchableOpacity onPress={() => Linking.openURL('https://milanwebportal.com/support')}>
-                <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">Support</Text>
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={() => setShowWeightModal(false)}
+                className="bg-gray-100 p-2.5 rounded-full"
+              >
+                <X color="#6B7280" size={18} />
               </TouchableOpacity>
             </View>
 
-            <View className="items-center">
-              <Text className="text-gray-400 font-bold text-[10px] mb-1">Version 1.0.0</Text>
-              <Text className="text-gray-400 font-bold text-[10px]">© 2026 milanwebportal.com</Text>
+            <View className="mb-4">
+              <Text className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-2 ml-1">
+                Weight (kg)
+              </Text>
+              <TextInput
+                value={weightInput}
+                onChangeText={setWeightInput}
+                placeholder="e.g. 78.5"
+                placeholderTextColor="#CBD5E1"
+                keyboardType="decimal-pad"
+                className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-black text-xl text-gray-900"
+              />
             </View>
-            <View className="h-4" />
+
+            <View className="mb-6">
+              <Text className="text-gray-400 text-[10px] font-black uppercase tracking-widest mb-2 ml-1">
+                Note (Optional)
+              </Text>
+              <TextInput
+                value={weightNotes}
+                onChangeText={setWeightNotes}
+                placeholder="Morning fasted check-in"
+                placeholderTextColor="#CBD5E1"
+                className="bg-gray-50 p-3.5 rounded-2xl border border-gray-100 font-bold text-sm text-gray-900"
+              />
+            </View>
+
+            <View className="flex-row">
+              <TouchableOpacity activeOpacity={0.85} 
+                onPress={() => setShowWeightModal(false)}
+                className="flex-1 bg-gray-100 py-4 rounded-2xl items-center mr-2"
+              >
+                <Text className="text-gray-600 font-black">Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={handleLogBodyWeight}
+                disabled={savingWeight}
+                className="flex-1 bg-[#FF5722] py-4 rounded-2xl items-center justify-center shadow-lg shadow-orange-500/30 ml-2"
+              >
+                {savingWeight ? (
+                  <ActivityIndicator color="white" />
+                ) : (
+                  <Text className="text-white font-black">Save Weight</Text>
+                )}
+              </TouchableOpacity>
+            </View>
           </View>
-        </FadeInView>
-      </ScrollView>
-      )}
+        </KeyboardAvoidingView>
+      </Modal>
 
-
-      {/* EDIT PROFILE MODAL */}
-      <Modal visible={showEditModal} animationType="fade" transparent>
-        <View className="flex-1 bg-black/60 justify-end">
+      {/* EDIT PROFILE MODAL WITH GALLERY AVATAR UPLOAD */}
+      <Modal
+        visible={showEditModal}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setShowEditModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          className="flex-1 bg-black/60 justify-end"
+        >
           <Animated.View
             style={{ transform: [{ translateY: editSlideAnim }] }}
-            className="bg-white rounded-t-[40px] p-8 pb-10 h-[85%] shadow-2xl shadow-black overflow-visible"
+            className="bg-white rounded-t-[40px] p-8 pb-10 h-[88%] shadow-2xl shadow-black overflow-visible"
           >
-            {/* Background Filler to cover bottom gap during animation */}
-            <View style={{ position: 'absolute', bottom: -500, left: 0, right: 0, height: 500, backgroundColor: 'white' }} />
+            <View
+              style={{
+                position: 'absolute',
+                bottom: -500,
+                left: 0,
+                right: 0,
+                height: 500,
+                backgroundColor: 'white',
+              }}
+            />
 
-            <View className="flex-row justify-between items-center mb-8">
+            <View className="flex-row justify-between items-center mb-6">
               <Text className="text-2xl font-black text-gray-900 tracking-tight">Edit Profile</Text>
-              <TouchableOpacity onPress={() => setShowEditModal(false)} className="bg-gray-100 p-2 rounded-full">
+              <TouchableOpacity activeOpacity={0.85} 
+                onPress={() => setShowEditModal(false)}
+                className="bg-gray-100 p-2 rounded-full"
+              >
                 <X color="#6B7280" size={20} />
               </TouchableOpacity>
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} className="flex-1">
-              <View className="space-y-6">
-                <View>
-                  <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">First Name</Text>
+              {/* LIVE AVATAR PREVIEW & GALLERY PICKER */}
+              <View className="items-center mb-6 bg-gray-50 rounded-[28px] p-5 border border-gray-100">
+                <View className="w-24 h-24 rounded-[32px] bg-white overflow-hidden border-2 border-white shadow-md items-center justify-center mb-4">
+                  {editData.avatar_url ? (
+                    <Image source={{ uri: editData.avatar_url }} className="w-full h-full" />
+                  ) : (
+                    <User color="#CBD5E1" size={44} />
+                  )}
+                </View>
+
+                <TouchableOpacity activeOpacity={0.85}
+                  onPress={handlePickAvatar}
+                  disabled={uploadingAvatar}
+                  className="bg-gray-900 px-5 py-3.5 rounded-2xl flex-row items-center justify-center w-full"
+                >
+                  {uploadingAvatar ? (
+                    <ActivityIndicator color="white" size="small" />
+                  ) : (
+                    <>
+                      <Camera color="white" size={18} />
+                      <Text className="text-white font-black text-xs uppercase tracking-widest ml-2.5">
+                        Change Photo
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              <View className="mb-5">
+                <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">
+                  First Name
+                </Text>
+                <TextInput
+                  value={editData.first_name}
+                  onChangeText={(val) => setEditData({ ...editData, first_name: val })}
+                  placeholder="Enter first name"
+                  placeholderTextColor="#CBD5E1"
+                  className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
+                />
+              </View>
+
+              <View className="mb-5">
+                <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">
+                  Last Name
+                </Text>
+                <TextInput
+                  value={editData.last_name}
+                  onChangeText={(val) => setEditData({ ...editData, last_name: val })}
+                  placeholder="Enter last name"
+                  placeholderTextColor="#CBD5E1"
+                  className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
+                />
+              </View>
+
+              <View className="flex-row mb-5">
+                <View className="flex-1 mr-2">
+                  <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">
+                    Height (cm)
+                  </Text>
                   <TextInput
-                    value={editData.first_name}
-                    onChangeText={(val) => setEditData({ ...editData, first_name: val })}
-                    placeholder="Enter first name"
+                    value={editData.height_cm}
+                    onChangeText={(val) => setEditData({ ...editData, height_cm: val })}
+                    placeholder="cm"
                     placeholderTextColor="#CBD5E1"
+                    keyboardType="numeric"
                     className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
                   />
                 </View>
-
-                <View>
-                  <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">Last Name</Text>
+                <View className="flex-1 ml-2">
+                  <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">
+                    Weight (kg)
+                  </Text>
                   <TextInput
-                    value={editData.last_name}
-                    onChangeText={(val) => setEditData({ ...editData, last_name: val })}
-                    placeholder="Enter last name"
+                    value={editData.weight_kg}
+                    onChangeText={(val) => setEditData({ ...editData, weight_kg: val })}
+                    placeholder="kg"
                     placeholderTextColor="#CBD5E1"
-                    className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
-                  />
-                </View>
-
-                <View className="flex-row space-x-4">
-                  <View className="flex-1">
-                    <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">Height (cm)</Text>
-                    <TextInput
-                      value={editData.height_cm}
-                      onChangeText={(val) => setEditData({ ...editData, height_cm: val })}
-                      placeholder="cm"
-                      placeholderTextColor="#CBD5E1"
-                      keyboardType="numeric"
-                      className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
-                    />
-                  </View>
-                  <View className="flex-1">
-                    <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">Weight (kg)</Text>
-                    <TextInput
-                      value={editData.weight_kg}
-                      onChangeText={(val) => setEditData({ ...editData, weight_kg: val })}
-                      placeholder="kg"
-                      placeholderTextColor="#CBD5E1"
-                      keyboardType="numeric"
-                      className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
-                    />
-                  </View>
-                </View>
-
-                <View>
-                  <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">Avatar URL</Text>
-                  <TextInput
-                    value={editData.avatar_url}
-                    onChangeText={(val) => setEditData({ ...editData, avatar_url: val })}
-                    placeholder="Image URL link"
-                    placeholderTextColor="#CBD5E1"
+                    keyboardType="numeric"
                     className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
                   />
                 </View>
               </View>
+
+              <View className="mb-2">
+                <Text className="text-gray-400 text-[10px] font-black uppercase mb-2 ml-1">
+                  Avatar URL (Optional)
+                </Text>
+                <TextInput
+                  value={editData.avatar_url}
+                  onChangeText={(val) => setEditData({ ...editData, avatar_url: val })}
+                  placeholder="https://..."
+                  placeholderTextColor="#CBD5E1"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="bg-gray-50 p-4 rounded-2xl border border-gray-100 font-bold text-gray-900"
+                />
+              </View>
             </ScrollView>
 
-            <TouchableOpacity
-              className="bg-[#FF5722] py-5 rounded-3xl items-center shadow-lg shadow-orange-500/40 mt-6 flex-row justify-center"
+            <TouchableOpacity activeOpacity={0.85} 
+              className="bg-[#FF5722] py-5 rounded-3xl items-center shadow-lg shadow-orange-500/40 mt-5 flex-row justify-center"
               onPress={handleUpdateProfile}
-              disabled={updating}
+              disabled={updating || uploadingAvatar}
             >
               {updating ? (
                 <ActivityIndicator color="white" />
               ) : (
                 <>
-                  <Save color="white" size={20} className="mr-2" />
+                  <Save color="white" size={20} />
                   <Text className="text-white text-xl font-black ml-2">Save Changes</Text>
                 </>
               )}
             </TouchableOpacity>
           </Animated.View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
-      <Modal visible={showSignOutModal} animationType="fade" transparent>
+      {/* SIGN OUT MODAL */}
+      <Modal
+        visible={showSignOutModal}
+        animationType="fade"
+        transparent
+        onRequestClose={() => setShowSignOutModal(false)}
+      >
         <View className="flex-1 bg-black/60 justify-center items-center px-6">
           <View className="bg-white w-full rounded-[32px] p-8 items-center shadow-2xl shadow-black">
             <View className="bg-red-50 p-4 rounded-full mb-4">
               <LogOut color="#EF4444" size={32} />
             </View>
             <Text className="text-2xl font-black text-gray-900 text-center mb-2">Sign Out</Text>
-            <Text className="text-gray-500 text-center mb-8 font-medium">Are you sure you want to exit? Your progress will be saved.</Text>
+            <Text className="text-gray-500 text-center mb-8 font-medium">
+              Are you sure you want to exit? Your progress will be saved.
+            </Text>
 
-            <View className="flex-row space-x-3 w-full">
-              <TouchableOpacity
+            <View className="flex-row w-full">
+              <TouchableOpacity activeOpacity={0.85}
                 onPress={() => setShowSignOutModal(false)}
-                className="flex-1 bg-gray-100 py-4 rounded-2xl items-center"
+                className="flex-1 bg-gray-100 py-4 rounded-2xl items-center mr-2"
               >
                 <Text className="text-gray-600 font-black">Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity activeOpacity={0.85} 
                 onPress={handleSignOut}
-                className="flex-1 bg-red-500 py-4 rounded-2xl items-center shadow-lg shadow-red-500/30"
+                className="flex-1 bg-red-500 py-4 rounded-2xl items-center shadow-lg shadow-red-500/30 ml-2"
               >
                 <Text className="text-white font-black">Sign Out</Text>
               </TouchableOpacity>
@@ -1154,134 +2221,93 @@ export default function ProfileScreen({ navigation }) {
         </View>
       </Modal>
 
-      
-
-      {/* MUSIC PLAYER MODAL */}
-      <Modal visible={showMusicModal} animationType="none" transparent={true} onRequestClose={() => setShowMusicModal(false)}>
-        <View className="flex-1 bg-black/40 justify-end">
-          <TouchableOpacity 
-            activeOpacity={1} 
-            className="absolute inset-0" 
-            onPress={() => setShowMusicModal(false)} 
-          />
-          <Animated.View 
-            style={{ 
-              transform: [{ translateY: musicModalAnim }],
-              opacity: musicModalAnim.interpolate({ inputRange: [0, 600], outputRange: [1, 0] })
-            }}
-            className="bg-white rounded-t-[48px] p-8 pb-10 shadow-2xl"
-          >
-            <View className="flex-row items-center justify-between mb-8">
-              <View>
-                <Text className="text-gray-900 text-3xl font-black tracking-tight">Soundtrack</Text>
-                <Text className="text-gray-400 text-[10px] font-black uppercase tracking-widest">Your Workout Vibes</Text>
+      {/* TWO-STEP DELETE ACCOUNT CONFIRMATION MODAL */}
+      <Modal
+        visible={showDeleteAccountModal}
+        animationType="fade"
+        transparent
+        onRequestClose={() => {
+          if (!deletingAccount) {
+            setShowDeleteAccountModal(false);
+            setDeleteConfirmText('');
+          }
+        }}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          className="flex-1 bg-black/70 justify-center items-center px-6"
+        >
+          <View className="bg-white w-full rounded-[32px] p-7 shadow-2xl shadow-black">
+            <View className="items-center mb-5">
+              <View className="bg-red-50 p-4 rounded-full mb-3">
+                <ShieldAlert color="#EF4444" size={32} />
               </View>
-              <TouchableOpacity onPress={() => setShowMusicModal(false)} className="bg-gray-100 p-3 rounded-2xl">
-                <X color="#111" size={20} />
-              </TouchableOpacity>
+              <Text className="text-2xl font-black text-gray-900 text-center">
+                Delete Account Permanently
+              </Text>
+              <Text className="text-gray-500 text-xs text-center mt-2 leading-5 font-medium">
+                This action is irreversible. Your profile, workout sessions, personal records, nutrition logs, and body measurements will be permanently deleted.
+              </Text>
             </View>
 
-            {!musicLinks[activePlatform] ? (
-              <View className="space-y-6">
-                <View className="flex-row bg-gray-100 p-1.5 rounded-2xl mb-2">
-                  <TouchableOpacity onPress={() => setActivePlatform('spotify')} className={`flex-1 py-3 rounded-xl items-center ${activePlatform === 'spotify' ? 'bg-white shadow-sm' : ''}`}>
-                    <Text className={`font-black text-[10px] uppercase tracking-widest ${activePlatform === 'spotify' ? 'text-green-600' : 'text-gray-400'}`}>Spotify</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => setActivePlatform('youtube')} className={`flex-1 py-3 rounded-xl items-center ${activePlatform === 'youtube' ? 'bg-white shadow-sm' : ''}`}>
-                    <Text className={`font-black text-[10px] uppercase tracking-widest ${activePlatform === 'youtube' ? 'text-red-600' : 'text-gray-400'}`}>YouTube</Text>
-                  </TouchableOpacity>
-                </View>
+            <View className="bg-red-50/70 border border-red-100 rounded-2xl p-4 mb-6">
+              <Text className="text-red-700 font-black text-[10px] uppercase tracking-widest mb-2">
+                Type DELETE to confirm permanent removal
+              </Text>
+              <TextInput
+                value={deleteConfirmText}
+                onChangeText={setDeleteConfirmText}
+                placeholder="Type DELETE"
+                placeholderTextColor="#FCA5A5"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                editable={!deletingAccount}
+                className="bg-white border border-red-200 rounded-xl px-4 py-3.5 font-black text-base text-gray-900 tracking-widest"
+              />
+            </View>
 
-                <View className="bg-gray-50 border border-gray-100 rounded-[32px] p-6">
-                  <Text className="text-gray-900 font-black text-sm mb-4">Add {activePlatform === 'spotify' ? 'Spotify' : 'YouTube'} Link</Text>
-                  <TextInput 
-                    className="bg-white border border-gray-100 rounded-2xl px-5 py-4 text-gray-900 font-bold"
-                    placeholder="Paste URL here..."
-                    placeholderTextColor="#CBD5E0"
-                    value={tempMusicUrl}
-                    onChangeText={setTempMusicUrl}
-                    autoCapitalize="none"
-                  />
-                </View>
-                <TouchableOpacity 
-                  onPress={() => saveMusicLink(activePlatform, tempMusicUrl)}
-                  className={`py-5 rounded-[28px] items-center ${tempMusicUrl ? 'bg-orange-500 shadow-xl shadow-orange-500/30' : 'bg-gray-200'}`}
-                  disabled={!tempMusicUrl}
-                >
-                  <Text className="text-white font-black uppercase tracking-widest">Connect {activePlatform === 'spotify' ? 'Spotify' : 'YouTube'}</Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <View>
-                <View className="bg-gray-900 rounded-[40px] p-8 mb-8 shadow-2xl">
-                  <View className="flex-row items-center justify-between mb-8">
-                    <View className="flex-row items-center">
-                      <View className={`p-2.5 rounded-2xl mr-4 ${activePlatform === 'spotify' ? 'bg-green-500' : 'bg-red-500'}`}>
-                        <Music color="white" size={20} />
-                      </View>
-                      <View>
-                        <Text className="text-white font-black text-lg tracking-tight">{activePlatform === 'spotify' ? 'Spotify Mix' : 'YouTube Playlist'}</Text>
-                        <Text className="text-white/40 text-[8px] font-bold uppercase tracking-widest">Direct Link Control</Text>
-                      </View>
-                    </View>
-                    <TouchableOpacity onPress={() => setIsPlaying(!isPlaying)} className="bg-white/10 w-12 h-12 rounded-full items-center justify-center">
-                      {isPlaying ? <Pause color="white" size={20} fill="white" /> : <Play color="white" size={20} fill="white" className="ml-1" />}
-                    </TouchableOpacity>
-                  </View>
+            <View className="flex-row">
+              <TouchableOpacity activeOpacity={0.85}
+                onPress={() => {
+                  setShowDeleteAccountModal(false);
+                  setDeleteConfirmText('');
+                }}
+                disabled={deletingAccount}
+                className="flex-1 bg-gray-100 py-4 rounded-2xl items-center justify-center mr-2"
+              >
+                <Text className="text-gray-700 font-black text-xs uppercase tracking-widest">
+                  Cancel
+                </Text>
+              </TouchableOpacity>
 
-                  <View className="w-full h-1 bg-white/10 rounded-full mb-8">
-                    <View style={{ width: `${playbackProgress * 100}%`, height: '100%', backgroundColor: activePlatform === 'spotify' ? '#22C55E' : '#EF4444', borderRadius: 100 }} />
-                  </View>
-
-                  <View className="flex-row justify-between">
-                    <TouchableOpacity 
-                      onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); Linking.openURL(musicLinks[activePlatform]); }}
-                      className="bg-white/10 px-6 py-4 rounded-2xl flex-row items-center"
-                    >
-                      <ExternalLink color="white" size={16} />
-                      <Text className="text-white font-black text-[10px] uppercase ml-2 tracking-widest">Open in App</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity 
-                      onPress={() => { 
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); 
-                        const nextPlatform = activePlatform === 'spotify' ? 'youtube' : 'spotify';
-                        setActivePlatform(nextPlatform);
-                      }}
-                      className="bg-white/5 px-4 py-4 rounded-2xl flex-row items-center"
-                    >
-                      <Text className="text-white/70 font-black text-[10px] uppercase tracking-widest">Switch Player</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <View className="flex-row space-x-3 mb-6">
-                  <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setPlaybackProgress(prev => Math.max(0, prev - 0.1)); }} className="flex-1 bg-white/5 py-4 rounded-2xl items-center border border-white/5">
-                    <SkipBack color="white" size={20} />
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => setIsPlaying(!isPlaying)} className="flex-1 bg-[#FF5722] py-4 rounded-2xl items-center shadow-lg shadow-orange-500/20">
-                    {isPlaying ? <Pause color="white" size={20} fill="white" /> : <Play color="white" size={20} fill="white" className="ml-1" />}
-                  </TouchableOpacity>
-                  <TouchableOpacity onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); setPlaybackProgress(prev => Math.min(1, prev + 0.1)); }} className="flex-1 bg-white/5 py-4 rounded-2xl items-center border border-white/5">
-                    <SkipForward color="white" size={20} />
-                  </TouchableOpacity>
-                </View>
-
-                <TouchableOpacity 
-                  onPress={() => { 
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); 
-                    const newLinks = { ...musicLinks, [activePlatform]: '' };
-                    setMusicLinks(newLinks);
-                    AsyncStorage.setItem('gymgo_music_links', JSON.stringify(newLinks));
-                  }}
-                  className="items-center"
-                >
-                  <Text className="text-gray-400 font-black text-[9px] uppercase tracking-[3px]">Reset {activePlatform} Link</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </Animated.View>
-        </View>
+              <TouchableOpacity activeOpacity={0.85} 
+                onPress={handleDeleteAccount}
+                disabled={deleteConfirmText.trim() !== 'DELETE' || deletingAccount}
+                className={`flex-1 py-4 rounded-2xl items-center justify-center ml-2 ${
+                  deleteConfirmText.trim() === 'DELETE'
+                    ? 'bg-red-600 shadow-lg shadow-red-500/30'
+                    : 'bg-gray-200'
+                }`}
+              >
+                {deletingAccount ? (
+                  <ActivityIndicator color="white" />
+                ) : (
+                  <Text
+                    className={`font-black text-xs uppercase tracking-widest ${
+                      deleteConfirmText.trim() === 'DELETE' ? 'text-white' : 'text-gray-400'
+                    }`}
+                  >
+                    Delete
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
+
+      {/* SHARED SOUNDTRACK MODAL */}
+      <SoundtrackModal visible={showMusicModal} onClose={() => setShowMusicModal(false)} />
     </SafeAreaView>
   );
 }

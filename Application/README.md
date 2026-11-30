@@ -1,106 +1,102 @@
 <div align="center">
-  <a href="https://milanwebportal.com">
-    <img src="https://milanwebportal.com/images/Projects/gymgo.webp" alt="GymGo Hero" width="600" />
+  <a href="https://gymgo.milanwebportal.com">
+    <img src="https://milanwebportal.com/images/Projects/gymgo.webp" alt="GymGo Mobile App" width="600" />
   </a>
-  <h1>GymGo - Mobile Fitness Tracker</h1>
-  <p>A powerful, modern mobile application for tracking workouts, nutrition, and health metrics.</p>
+  <h1>GymGo - Mobile Fitness &amp; Overload Tracker</h1>
+  <p>High-performance Android fitness application powered by Expo 54, React Native 0.81, and the Smart Algorithmic Overload Engine.</p>
 
   <h2>
-    <a href="https://milanwebportal.com">🌐 Project Overview</a>
+    <a href="https://gymgo.milanwebportal.com">Official GymGo Website</a>
   </h2>
 
-  <p><b>📱 Platform:</b> iOS & Android (React Native) | <b>🚀 Backend:</b> Supabase</p>
+  <p><b>Package ID:</b> <code>com.milanwebportal.gymgo</code> | <b>Platform:</b> Android (Expo 54 / RN 0.81) | <b>Backend:</b> Supabase</p>
 
-  <p><b>Tech Stack:</b></p>
-  <img src="https://img.shields.io/badge/React_Native-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React Native">
-  <img src="https://img.shields.io/badge/Expo-000020?style=for-the-badge&logo=expo&logoColor=white" alt="Expo">
-  <img src="https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase">
-  <img src="https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white" alt="Tailwind">
+  <p><b>Core Tech Stack:</b></p>
+  <p>
+    <img src="https://img.shields.io/badge/Expo-54.x-000020?style=for-the-badge&logo=expo&logoColor=white" alt="Expo 54" />
+    <img src="https://img.shields.io/badge/React_Native-0.81-20232A?style=for-the-badge&logo=react&logoColor=61DAFB" alt="React Native 0.81" />
+    <img src="https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white" alt="Supabase" />
+    <img src="https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white" alt="NativeWind Tailwind" />
+  </p>
 
-  <p>Manage your fitness journey with a clean, high-performance interface built for enthusiasts.</p>
+  <p>
+    <a href="https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo">Download on Google Play</a>
+  </p>
 </div>
 
-<br>
+---
 
-# ☕ The Story & Support
+## Key Features (v1.0 Architecture)
 
-Hi! I am Milan, a 20-year-old student and web developer from Serbia. GymGo was created to simplify the way we track our fitness progress. Most apps are either too complex or filled with ads; I wanted something fast, beautiful, and functional.
+- **Smart Algorithmic Overload Engine**: Deterministic double-progression weight and rep targets, hybrid 1RM tracking, personal record detection, auto-save workout draft recovery, custom routine templates, and automated smart rest timers with background notifications.
+- **255+ Food Macro Database &amp; Adaptive TDEE**: Log meals quickly across 255+ curated foods with dynamic calorie and macro targets tailored to cut, maintenance, or bulk goals.
+- **Muscle Recovery &amp; Volume Analytics**: Visual progression charts, muscle group volume breakdown, readiness scoring, and body measurement history.
+- **Native HD Exercise Demos (`expo-video`)**: Hardware-accelerated video playback for exercise form demonstrations and structured routines.
+- **Supabase Auth, Cloud Sync &amp; Instant Account Deletion**: Real-time PostgreSQL synchronization protected by Row Level Security (RLS), plus one-step permanent account and data deletion (`Profile > Account Settings > Delete Account`).
+- **RevenueCat, Promo Codes &amp; AdMob**: Full Google Play subscription management via RevenueCat, in-app promotional code redemption, and non-intrusive AdMob integration for free-tier users.
+- **Google Health Connect Integration**: Direct Android synchronization for daily steps, active calories, and workout sessions.
+- **Fluid 120Hz Native UI**: Styled with NativeWind (Tailwind CSS), Lucide React Native vector icons, and Reanimated 4.
 
-I am committed to keeping my projects 100% free and open-source. If you find GymGo helpful for your workouts and want to support my late night coding sessions, you can buy me a coffee!
+---
 
-💖 <a href="https://paypal.me/milanwebportal">Support my work via PayPal</a>
+## Installation &amp; Local Development
 
-<br>
+### Prerequisites
 
-# 🚀 Key Features
+- Node.js (v20.x or v22.x LTS)
+- npm
+- Android Studio / physical Android device
 
-- 🏋️ **Workout Logging**: Easily track sets, reps, and weights for any exercise.
-- 🥗 **Nutrition Tracker**: Log daily meals and monitor calorie intake.
-- 📊 **Progress Analytics**: Visual charts and statistics to monitor your gains over time.
-- 🔐 **Supabase Auth**: Secure user authentication and data synchronization.
-- 📱 **Native Performance**: Built with the New Architecture for maximum speed and fluidity.
-- 🎨 **Modern UI**: Styled with NativeWind (Tailwind CSS) for a premium, consistent look.
-- 🔔 **Smart Notifications**: Reminders for workouts and meal logging.
-- 🏥 **Health Integration**: Ready for Health Connect and Apple Health (Experimental).
+### Steps
 
-<br>
-
-# 🛠️ Installation
-
-**Prerequisites:**
-
-- Node.js (v18+)
-- Expo Go (on your mobile device)
-- Android Studio / Xcode (for local simulation)
-
-**Steps:**
-
-1. Clone the repository:
+1. Navigate to the `Application` directory:
    ```bash
-   git clone https://github.com/milan-petkovski/GymGo.git
+   cd Application
    ```
 2. Install dependencies:
    ```bash
    npm install
    ```
-3. Start the development server:
+3. Configure environment variables in `.env` (`EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, RevenueCat and AdMob keys).
+4. Start the Metro bundler:
    ```bash
    npx expo start
    ```
-4. Scan the QR code with your device or press `a` for Android / `i` for iOS.
-
-<br>
-
-# 📦 Android Build (Production)
-
-The production APK is located in:
-`android/app/build/outputs/apk/release/app-release.apk`
-
-<br>
-
-# 📸 Gallery
-
-<table align="center" width="100%">
-    <tr>
-      <td align="center" colspan="2" width="100%">
-        <img src="https://milanwebportal.com/images/Projects/gymgo.webp" alt="GymGo UI" />
-        <br />
-        <b>Clean & Intuitive Dashboard</b>
-      </td>
-    </tr>
-</table>
-
-<br>
-
-# 📬 Contact
-
-Project Author: Milan Petkovski (Milan Web Portal)
-
-Author's Website: <a href="https://milanwebportal.com">milanwebportal.com</a>
-
-Contact Email: contact@milanwebportal.com
-
-💖 <a href="https://paypal.me/milanwebportal">Support my work via PayPal</a>
+5. Launch on an Android emulator or physical development build (`npx expo run:android` or EAS Build).
 
 ---
-<p align="center">Made with ❤️ by <b>Milan Web Portal</b></p>
+
+## Production Android Build
+
+- **Application ID**: `com.milanwebportal.gymgo`
+- **Google Play Store**: `https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo`
+- **Local Release Output**: `android/app/build/outputs/apk/release/app-release.apk` (or AAB bundle via Gradle / EAS Build)
+
+---
+
+## Preview
+
+<table align="center" width="100%">
+  <tr>
+    <td align="center" width="100%">
+      <img src="https://milanwebportal.com/images/Projects/gymgo.webp" alt="GymGo Dashboard UI" />
+      <br />
+      <b>Distraction-Free Workout, Overload &amp; Macro Dashboard</b>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Author &amp; Contact
+
+- **Author**: Milan Petkovski (Milan Web Portal)
+- **Official GymGo Website**: [https://gymgo.milanwebportal.com](https://gymgo.milanwebportal.com)
+- **Agency Website**: [https://milanwebportal.com](https://milanwebportal.com)
+- **Support &amp; Data Deletion**: [https://gymgo.milanwebportal.com/support.html](https://gymgo.milanwebportal.com/support.html)
+- **Contact Email**: `contact@milanwebportal.com`
+- **Support Development**: [https://paypal.me/milanwebportal](https://paypal.me/milanwebportal)
+
+---
+
+<p align="center">Designed and Engineered by <b>Milan Web Portal</b></p>

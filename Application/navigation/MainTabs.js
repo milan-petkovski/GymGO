@@ -1,6 +1,7 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Platform, View, Text } from 'react-native';
+import { triggerTabPressHaptic } from '../utils/haptics';
 import { 
   Home, 
   Dumbbell, 
@@ -24,8 +25,17 @@ export default function MainTabs() {
   
   return (
     <Tab.Navigator
+      screenListeners={({ navigation }) => ({
+        tabPress: () => {
+          if (navigation.isFocused()) return;
+          triggerTabPressHaptic();
+        },
+      })}
       screenOptions={{
         headerShown: false,
+        lazy: true,
+        freezeOnBlur: true,
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: '#FF5722',
         tabBarInactiveTintColor: '#94A3B8',
         tabBarShowLabel: true,
@@ -40,7 +50,7 @@ export default function MainTabs() {
           backgroundColor: '#FFFFFF',
           borderTopWidth: 1,
           borderTopColor: '#F1F5F9',
-          height: Platform.OS === 'ios' ? 95 : 75 + (insets.bottom > 0 ? insets.bottom : 0),
+          height: Platform.OS === 'ios' ? 95 : 70 + (insets.bottom > 0 ? insets.bottom : 0),
           paddingBottom: Platform.OS === 'ios' ? 35 : Math.max(insets.bottom, 10),
           paddingTop: 12,
           elevation: 0,
