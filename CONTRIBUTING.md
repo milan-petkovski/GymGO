@@ -28,10 +28,10 @@ GymGO/
 |   |-- terms.html            # Terms of Service
 |   |-- input.css             # Tailwind CSS + unified portal styles
 |   |-- script.js             # GSAP ScrollTrigger animations & support ticket handlers
-|   |-- netlify.toml          # Build config & strict Content-Security-Policy headers
 |   `-- vite.config.js        # Vite 8 build configuration
 |
 |-- supabase/                 # RevenueCat webhook Edge Function & production RLS scripts
+|-- netlify.toml              # Root Netlify build config, secrets safelist & strict CSP headers
 |-- LICENSE                   # MIT License
 `-- README.md                 # Public documentation and system overview
 ```

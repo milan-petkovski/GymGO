@@ -144,9 +144,9 @@ GymGO/
 |   |-- terms.html          # Terms of Service
 |   |-- input.css           # Unified Tailwind + custom stylesheet
 |   |-- script.js           # GSAP animations, Quick Support widget & GA4 events
-|   |-- netlify.toml        # Netlify build rules & strict Content-Security-Policy
 |   `-- vite.config.js      # Vite 8 multi-page build configuration
 |-- supabase/               # RevenueCat webhook Edge Function & production RLS scripts
+|-- netlify.toml            # Root Netlify build config, secrets safelist & strict CSP headers
 |-- CONTRIBUTING.md         # Engineering standards and contribution guide
 |-- LICENSE                 # MIT License
 `-- README.md               # Root project documentation

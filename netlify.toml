@@ -1,10 +1,16 @@
-# GymGO Website - Netlify Configuration
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# GymGO Website - Root Netlify Configuration
 [build]
-  command = "npm run build"
-  publish = "dist"
+  command = "cd Website && npm install && npm run build"
+  publish = "Website/dist"
+
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "SUPABASE_URL,SUPABASE_KEY,SUPABASE_ANON_KEY,EXPO_PUBLIC_SUPABASE_URL,EXPO_PUBLIC_SUPABASE_ANON_KEY"
 
 [functions]
-  directory = "netlify/functions"
+  directory = "Website/netlify/functions"
+  node_bundler = "esbuild"
 
 [[headers]]
   for = "/*"
