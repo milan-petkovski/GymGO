@@ -719,9 +719,14 @@ export default function HomeScreen({ navigation }) {
                   <View className="bg-[#FF5722] w-10 h-10 rounded-[18px] items-center justify-center shadow-xl shadow-orange-500/30 mr-3">
                     <Flame color="white" size={20} />
                   </View>
-                  <View className="flex-1">
+                  <View className="flex-1 pr-2">
                     <Text className="text-white font-black text-[12px] uppercase tracking-[3px]">ENERGY</Text>
-                    <Text className="text-[#FF5722] font-black text-[9px] uppercase tracking-[2px] mt-0.5" numberOfLines={1}>
+                    <Text
+                      className="text-[#FF5722] font-black text-[9px] uppercase tracking-wider mt-0.5"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                    >
                       {stats.goalLabel}
                     </Text>
                   </View>

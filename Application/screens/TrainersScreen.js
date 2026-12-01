@@ -343,7 +343,12 @@ export default function TrainersScreen({ navigation }) {
                       {trainer.specialty}
                     </Text>
                     <View className="flex-row items-center mb-1.5">
-                      <Text className="text-gray-900 font-black text-lg mr-1.5 shrink" numberOfLines={1}>
+                      <Text
+                        className="text-gray-900 font-black text-[16px] mr-1.5 shrink"
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
+                      >
                         {trainer.name}
                       </Text>
                       {trainer.is_verified && <CheckCircle2 color="#3B82F6" size={15} />}

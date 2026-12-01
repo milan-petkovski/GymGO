@@ -689,7 +689,12 @@ export default function TrainingScreen({ navigation }) {
                     >
                       Smart AI
                     </Text>
-                    <Text className="text-white/60 font-bold text-[10px] mt-0.5" numberOfLines={2}>
+                    <Text
+                      className="text-white/60 font-bold text-[10px] mt-0.5"
+                      numberOfLines={2}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.82}
+                    >
                       {smartRoutine.splitName}
                     </Text>
                   </View>
@@ -767,8 +772,10 @@ export default function TrainingScreen({ navigation }) {
                     <Lock color="#FF5722" size={16} />
                   )}
                   <Text
-                    className="text-white font-black text-xs uppercase tracking-wide ml-2.5 flex-1"
+                    className="text-white font-black text-[11px] uppercase tracking-wider ml-2 flex-1"
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
                   >
                     {isPremium ? 'Start Smart Workout' : 'Unlock Smart AI'}
                   </Text>
