@@ -20,6 +20,7 @@ import {
   Trophy,
   CheckCircle2,
   AlertCircle,
+  RotateCcw,
 } from 'lucide-react-native';
 import { supabase } from '../supabaseClient';
 
@@ -295,6 +296,59 @@ export default function VideoPlayerScreen({ navigation, route }) {
             }}
           >
             <ActivityIndicator color="#FF5722" size="large" />
+          </View>
+        )}
+
+        {!loadingPlaylist && playerStatus === 'error' && (
+          <View
+            style={{
+              position: 'absolute',
+              zIndex: 15,
+              width: '100%',
+              height: '100%',
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(10,10,10,0.92)',
+              paddingHorizontal: 32,
+            }}
+          >
+            <View className="bg-rose-500/15 p-5 rounded-full mb-5 border border-rose-500/30">
+              <AlertCircle color="#F43F5E" size={42} />
+            </View>
+            <Text className="text-white text-xl font-black text-center mb-2">
+              Video Stream Unavailable
+            </Text>
+            <Text className="text-white/60 text-center font-medium text-xs leading-5 mb-7">
+              Could not load this episode. Check your internet connection and retry.
+            </Text>
+            <View className="flex-row items-center">
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  if (player && videoUri) {
+                    setPlayerStatus('loading');
+                    Promise.resolve(player.replaceAsync ? player.replaceAsync(videoUri) : player.replace(videoUri))
+                      .then(() => player.play())
+                      .catch(() => setPlayerStatus('error'));
+                  }
+                }}
+                className="bg-[#FF5722] px-6 py-3.5 rounded-2xl flex-row items-center mr-3"
+              >
+                <RotateCcw color="white" size={15} />
+                <Text className="text-white font-black uppercase tracking-widest text-xs ml-2">
+                  Retry
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => navigation.goBack()}
+                className="bg-white/10 px-6 py-3.5 rounded-2xl border border-white/15"
+              >
+                <Text className="text-white font-black uppercase tracking-widest text-xs">
+                  Back
+                </Text>
+              </TouchableOpacity>
+            </View>
           </View>
         )}
 

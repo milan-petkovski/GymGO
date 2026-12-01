@@ -57,6 +57,23 @@ export async function requestPermission(permissions) {
   return hc.requestPermission(permissions);
 }
 
+export async function getGrantedPermissions() {
+  const hc = getNativeHealthConnect();
+  if (!hc || typeof hc.getGrantedPermissions !== 'function') {
+    return [];
+  }
+  return hc.getGrantedPermissions();
+}
+
+export function openHealthConnectSettings() {
+  const hc = getNativeHealthConnect();
+  if (!hc || typeof hc.openHealthConnectSettings !== 'function') {
+    return false;
+  }
+  hc.openHealthConnectSettings();
+  return true;
+}
+
 export async function aggregateRecord(request) {
   const hc = getNativeHealthConnect();
   if (!hc || typeof hc.aggregateRecord !== 'function') {

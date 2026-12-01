@@ -52,6 +52,7 @@ export default function TrainerDetailScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const hasLoadedOnceRef = useRef(false);
   const [userPurchases, setUserPurchases] = useState([]);
+  const [isUserPremium, setIsUserPremium] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [trainerDetails, setTrainerDetails] = useState(null);
   const [showReviewModal, setShowReviewModal] = useState(false);
@@ -79,7 +80,7 @@ export default function TrainerDetailScreen({ navigation, route }) {
 
       const isTeam = Boolean(trainer?.isGymGoTeam);
 
-      const [primaryRes, purchasesRes, reviewsRes] = await Promise.all([
+      const [primaryRes, purchasesRes, reviewsRes, userProfileRes] = await Promise.all([
         isTeam
           ? supabase.from('training_programs').select('*').eq('is_active', true)
           : supabase
@@ -98,7 +99,20 @@ export default function TrainerDetailScreen({ navigation, route }) {
               .order('created_at', { ascending: false })
               .limit(15)
           : Promise.resolve({ data: [] }),
+        user
+          ? supabase.from('profiles').select('is_premium, role').eq('id', user.id).single()
+          : Promise.resolve({ data: null }),
       ]);
+
+      if (userProfileRes?.data) {
+        setIsUserPremium(
+          Boolean(
+            userProfileRes.data.is_premium ||
+              userProfileRes.data.role === 'trainer' ||
+              userProfileRes.data.role === 'admin'
+          )
+        );
+      }
 
       let activePrograms = [];
       if (isTeam) {
@@ -180,7 +194,7 @@ export default function TrainerDetailScreen({ navigation, route }) {
       }
       hasLoadedOnceRef.current = true;
     } catch (error) {
-      console.error('Error fetching trainer content:', error);
+      if (__DEV__) console.error('Error fetching trainer content:', error);
     } finally {
       setLoading(false);
     }
@@ -231,7 +245,10 @@ export default function TrainerDetailScreen({ navigation, route }) {
 
   const handleOpenProgram = (program) => {
     const isPurchased =
-      userPurchases.includes(program.id) || !program.is_premium || Number(program.price) === 0;
+      isUserPremium ||
+      userPurchases.includes(program.id) ||
+      !program.is_premium ||
+      Number(program.price) === 0;
     if (isPurchased) {
       navigation.navigate('VideoPlayer', { program });
     } else {
@@ -446,7 +463,7 @@ export default function TrainerDetailScreen({ navigation, route }) {
           ) : programs.length > 0 ? (
             programs.map((program, idx) => {
               const isFree = !program.is_premium || Number(program.price) === 0;
-              const isPurchased = userPurchases.includes(program.id) || isFree;
+              const isPurchased = isUserPremium || userPurchases.includes(program.id) || isFree;
               const epCount = episodeCounts[program.id] || 0;
               const progCurrency = program.currency || currency;
 
@@ -615,6 +632,8 @@ export default function TrainerDetailScreen({ navigation, route }) {
         visible={showReviewModal}
         animationType="slide"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setShowReviewModal(false)}
       >
         <KeyboardAvoidingView
@@ -682,6 +701,8 @@ export default function TrainerDetailScreen({ navigation, route }) {
       <Modal
         visible={statusModal.visible}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
         onRequestClose={() => setStatusModal((prev) => ({ ...prev, visible: false }))}
       >

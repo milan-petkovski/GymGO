@@ -1,19 +1,14 @@
-import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   TouchableOpacity,
   ScrollView,
-  FlatList,
   Image,
   Animated,
   ActivityIndicator,
-  Modal,
   Linking,
   RefreshControl,
-  TextInput,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,9 +20,7 @@ import {
   Zap,
   Crown,
   Headset,
-  X,
   Lock,
-  CheckCircle2,
   Play,
   Music,
   Dumbbell,
@@ -39,8 +32,8 @@ import {
   PlusCircle,
   Droplet,
   PieChart,
-  Search,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { startOfDay, format } from 'date-fns';
@@ -48,11 +41,13 @@ import Svg, { Circle } from 'react-native-svg';
 import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
+import FoodLogModal from '../components/FoodLogModal';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
 import { calculateNutritionTargets, generateSmartRoutine } from '../services/smartEngine';
-import { FOOD_CATEGORIES, searchFoods, calculateFoodMacros } from '../data/foodDatabase';
 import { mergeTemplatesWithCatalog } from '../data/workoutCatalog';
+import { FOOD_DATABASE_COUNT } from '../data/foodDatabase';
 import { loadActiveWorkoutDraft, clearActiveWorkoutDraft } from '../services/activeWorkoutStorage';
+import { syncSmartNotifications } from '../services/smartNotifications';
 
 function getTemplatePreviewText(template) {
   const workoutExercises = template?.workout_exercises || [];
@@ -101,6 +96,7 @@ export default function TrainingScreen({ navigation }) {
   const isFocusedRef = useRef(false);
   const hasLoadedOnceRef = useRef(false);
   const lastFetchAtRef = useRef(0);
+  const smartContextRef = useRef({ sessions: [], goal: 'muscle_gain' });
   const [templates, setTemplates] = useState([]);
   const [currentUserId, setCurrentUserId] = useState(null);
   const [activeDraft, setActiveDraft] = useState(null);
@@ -121,55 +117,9 @@ export default function TrainingScreen({ navigation }) {
   });
   const [meals, setMeals] = useState([]);
 
-  // Modals & Fuel Log State
+  // Modals State
   const [showMusicModal, setShowMusicModal] = useState(false);
   const [showFoodModal, setShowFoodModal] = useState(false);
-  const [foodModalTab, setFoodModalTab] = useState('database');
-  const [foodSearchQuery, setFoodSearchQuery] = useState('');
-  const [selectedFoodCategory, setSelectedFoodCategory] = useState('All');
-  const [selectedFood, setSelectedFood] = useState(null);
-  const [servingGrams, setServingGrams] = useState('100');
-  const [submittingFood, setSubmittingFood] = useState(false);
-  const [foodData, setFoodData] = useState({
-    name: '',
-    calories: '',
-    type: 'Lunch',
-    protein: '',
-    carbs: '',
-    fats: '',
-  });
-
-  const foodSlideAnim = useRef(new Animated.Value(600)).current;
-
-  useEffect(() => {
-    if (showFoodModal) {
-      foodSlideAnim.setValue(600);
-      Animated.spring(foodSlideAnim, {
-        toValue: 0,
-        friction: 9,
-        tension: 35,
-        useNativeDriver: true,
-      }).start();
-    }
-  }, [showFoodModal, foodSlideAnim]);
-
-  const filteredFoods = useMemo(
-    () => searchFoods(foodSearchQuery, selectedFoodCategory, 35),
-    [foodSearchQuery, selectedFoodCategory]
-  );
-
-  const liveFoodMacros = useMemo(
-    () => (selectedFood ? calculateFoodMacros(selectedFood, servingGrams) : null),
-    [selectedFood, servingGrams]
-  );
-
-  const gramPresets = useMemo(() => {
-    if (!selectedFood) return [50, 100, 150, 200];
-    const defG = Number(selectedFood.defaultServingGrams) || 100;
-    const base = [50, 100, 150, 200];
-    if (base.includes(defG)) return base;
-    return [defG, ...base].sort((a, b) => a - b);
-  }, [selectedFood]);
 
   const fetchData = useCallback(async (isInitial = false) => {
     if (isInitial && !hasLoadedOnceRef.current) setLoading(true);
@@ -232,7 +182,9 @@ export default function TrainingScreen({ navigation }) {
       ] = results.map((r) => (r.status === 'fulfilled' ? r.value.data : null));
 
       if (profile) {
-        setIsPremium(Boolean(profile.is_premium));
+        setIsPremium(
+          Boolean(profile.is_premium || profile.role === 'trainer' || profile.role === 'admin')
+        );
       }
 
       const latestWeight = measurements?.[0]?.weight_kg || profile?.weight_kg || 80;
@@ -282,6 +234,14 @@ export default function TrainingScreen({ navigation }) {
       const hydrationLogs = hydrationData || [];
       const totalWater = hydrationLogs.reduce((acc, log) => acc + (Number(log.amount_ml) || 0), 0);
 
+      smartContextRef.current = {
+        sessions: normalizedRecentSessions,
+        goal: goalType,
+        goalLabel: nutritionTargets.goalLabel,
+        calorieGoal: nutritionTargets.calorieGoal,
+        waterGoal: nutritionTargets.waterGoalMl,
+      };
+
       setTemplates(templatesList);
       setSmartRoutine(computedRoutine);
       setMeals(mealsList);
@@ -299,7 +259,7 @@ export default function TrainingScreen({ navigation }) {
         calorieGoal: nutritionTargets.calorieGoal,
       });
     } catch (e) {
-      console.error(e);
+      if (__DEV__) console.error(e);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -339,7 +299,7 @@ export default function TrainingScreen({ navigation }) {
       if (error) throw error;
     } catch (err) {
       setTemplates(prevTemplates);
-      console.error('Delete custom routine error:', err);
+      if (__DEV__) console.error('Delete custom routine error:', err);
     }
   };
 
@@ -404,70 +364,13 @@ export default function TrainingScreen({ navigation }) {
       carbs: totals.carbs,
       fats: totals.fats,
     }));
+    syncSmartNotifications({
+      ...smartContextRef.current,
+      todayIntake: totals.todayIntake,
+      waterIntake: stats.waterIntake,
+      force: true,
+    }).catch(() => {});
     return true;
-  };
-
-  const handleLogDatabaseFood = async () => {
-    if (!selectedFood || !liveFoodMacros || liveFoodMacros.grams <= 0 || submittingFood) return;
-    setSubmittingFood(true);
-    try {
-      const ok = await insertMealRecord({
-        name: `${selectedFood.name} (${liveFoodMacros.grams}g)`,
-        type: foodData.type,
-        calories: liveFoodMacros.calories,
-        protein: liveFoodMacros.protein,
-        carbs: liveFoodMacros.carbs,
-        fats: liveFoodMacros.fats,
-      });
-      if (ok) {
-        setSelectedFood(null);
-        setFoodSearchQuery('');
-        setShowFoodModal(false);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setSubmittingFood(false);
-    }
-  };
-
-  const handleAddCustomMeal = async () => {
-    if (!foodData.name.trim() || !foodData.calories || submittingFood) return;
-    const calories = parseInt(foodData.calories, 10);
-    if (isNaN(calories) || calories <= 0) return;
-
-    const prot = parseFloat(foodData.protein) || 0;
-    const carb = parseFloat(foodData.carbs) || 0;
-    const fat = parseFloat(foodData.fats) || 0;
-
-    setSubmittingFood(true);
-    try {
-      const ok = await insertMealRecord({
-        name: foodData.name.trim(),
-        type: foodData.type,
-        calories,
-        protein: Math.max(0, prot),
-        carbs: Math.max(0, carb),
-        fats: Math.max(0, fat),
-      });
-      if (ok) {
-        setFoodData((prev) => ({
-          name: '',
-          calories: '',
-          type: prev.type,
-          protein: '',
-          carbs: '',
-          fats: '',
-        }));
-        setShowFoodModal(false);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setSubmittingFood(false);
-    }
   };
 
   const handleDeleteMeal = async (meal) => {
@@ -497,6 +400,12 @@ export default function TrainingScreen({ navigation }) {
         .eq('user_id', user.id);
 
       if (error) throw error;
+      syncSmartNotifications({
+        ...smartContextRef.current,
+        todayIntake: totals.todayIntake,
+        waterIntake: stats.waterIntake,
+        force: true,
+      }).catch(() => {});
     } catch (e) {
       const rollbackTotals = summarizeMealsTotals(prevMeals);
       setMeals(prevMeals);
@@ -507,7 +416,7 @@ export default function TrainingScreen({ navigation }) {
         carbs: rollbackTotals.carbs,
         fats: rollbackTotals.fats,
       }));
-      console.error(e);
+      if (__DEV__) console.error(e);
     }
   };
 
@@ -516,6 +425,7 @@ export default function TrainingScreen({ navigation }) {
     if (ml <= 0) return;
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const nextWater = stats.waterIntake + ml;
     setStats((prev) => ({ ...prev, waterIntake: prev.waterIntake + ml }));
 
     try {
@@ -528,9 +438,15 @@ export default function TrainingScreen({ navigation }) {
       });
 
       if (error) throw error;
+      syncSmartNotifications({
+        ...smartContextRef.current,
+        todayIntake: stats.todayIntake,
+        waterIntake: nextWater,
+        force: true,
+      }).catch(() => {});
     } catch (e) {
       setStats((prev) => ({ ...prev, waterIntake: Math.max(0, prev.waterIntake - ml) }));
-      console.error(e);
+      if (__DEV__) console.error(e);
     }
   };
 
@@ -596,11 +512,6 @@ export default function TrainingScreen({ navigation }) {
               LOADING TRAINING HUB...
             </Text>
           </View>
-          {!isPremium && (
-            <View className="absolute bottom-10 w-full px-6">
-              <AdBanner isPremium={isPremium} />
-            </View>
-          )}
         </View>
       ) : (
         <ScrollView
@@ -961,7 +872,7 @@ export default function TrainingScreen({ navigation }) {
               <View className="flex-row items-center justify-between mb-6">
                 <View className="flex-1 pr-3">
                   <Text
-                    className="text-[#FF5722] text-[9px] font-black uppercase tracking-[2px] mb-1"
+                    className="text-[#FF5722] text-[11px] font-black uppercase tracking-[2px] mb-1"
                     numberOfLines={1}
                   >
                     {stats.goalLabel}
@@ -1175,7 +1086,7 @@ export default function TrainingScreen({ navigation }) {
                   <Utensils color="#CBD5E1" size={24} />
                 </View>
                 <Text className="text-gray-400 font-bold text-center text-xs tracking-tight">
-                  No meals logged today. Tap Log Food & Macros to search 255+ foods.
+                  No meals logged today. Tap Log Food & Macros to search {FOOD_DATABASE_COUNT}+ foods.
                 </Text>
               </View>
             ) : (
@@ -1238,411 +1149,12 @@ export default function TrainingScreen({ navigation }) {
       {/* SHARED SOUNDTRACK MODAL */}
       <SoundtrackModal visible={showMusicModal} onClose={() => setShowMusicModal(false)} />
 
-      {/* UPGRADED FUEL LOG MODAL (255-ITEM FOOD DATABASE + CUSTOM MEAL) */}
-      <Modal
+      {/* SHARED FOOD & SMART CALORIE LOG MODAL */}
+      <FoodLogModal
         visible={showFoodModal}
-        animationType="none"
-        transparent
-        onRequestClose={() => setShowFoodModal(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          className="flex-1 bg-black/50 justify-end"
-        >
-          <TouchableOpacity activeOpacity={1}
-            className="absolute inset-0"
-            onPress={() => setShowFoodModal(false)}
-          />
-          <Animated.View
-            style={{
-              transform: [{ translateY: foodSlideAnim }],
-              opacity: foodSlideAnim.interpolate({ inputRange: [0, 600], outputRange: [1, 0] }),
-              height: '88%',
-            }}
-            className="bg-white rounded-t-[44px] pt-7 px-6 pb-8 shadow-2xl"
-          >
-            {/* Modal Header */}
-            <View className="flex-row items-center justify-between mb-5">
-              <View className="flex-1 pr-3">
-                <Text className="text-gray-900 text-2xl font-black tracking-tight">Add Food</Text>
-                <Text className="text-gray-400 text-[10px] font-black uppercase tracking-wider mt-0.5">
-                  Search Foods or Add Custom
-                </Text>
-              </View>
-              <TouchableOpacity activeOpacity={0.85}
-                onPress={() => setShowFoodModal(false)}
-                className="bg-gray-100 p-3 rounded-2xl"
-              >
-                <X color="#111" size={20} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Top Mode Tabs: Food Database vs Custom Meal */}
-            <View className="flex-row bg-gray-100 p-1.5 rounded-2xl mb-3">
-              {[
-                { id: 'database', label: 'Food Database' },
-                { id: 'custom', label: 'Custom Meal' },
-              ].map((tab) => {
-                const active = foodModalTab === tab.id;
-                return (
-                  <TouchableOpacity activeOpacity={0.85} 
-                    key={tab.id}
-                    onPress={() => {
-                      Haptics.selectionAsync();
-                      setFoodModalTab(tab.id);
-                    }}
-                    className={`flex-1 py-3 rounded-xl items-center ${
-                      active ? 'bg-white shadow-sm' : ''
-                    }`}
-                  >
-                    <Text
-                      className={`font-black text-[10px] uppercase tracking-widest ${
-                        active ? 'text-[#FF5722]' : 'text-gray-400'
-                      }`}
-                    >
-                      {tab.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* Meal Type Selector (Shared across Database & Custom) */}
-            <View className="flex-row bg-gray-50 border border-gray-100 p-1.5 rounded-2xl mb-4">
-              {['Breakfast', 'Lunch', 'Dinner', 'Snack'].map((type) => {
-                const active = foodData.type === type;
-                return (
-                  <TouchableOpacity activeOpacity={0.85}
-                    key={type}
-                    onPress={() => setFoodData((prev) => ({ ...prev, type }))}
-                    className={`flex-1 py-2.5 rounded-xl items-center ${
-                      active ? 'bg-[#1A1C1E]' : ''
-                    }`}
-                  >
-                    <Text
-                      className={`font-black text-[9px] uppercase tracking-wider ${
-                        active ? 'text-white' : 'text-gray-400'
-                      }`}
-                    >
-                      {type}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {foodModalTab === 'database' ? (
-              <View className="flex-1">
-                {/* Search Input */}
-                <View className="flex-row items-center bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3 mb-3">
-                  <Search color="#94A3B8" size={18} />
-                  <TextInput
-                    className="flex-1 ml-3 text-gray-900 font-bold text-sm"
-                    placeholder="Search foods..."
-                    placeholderTextColor="#94A3B8"
-                    value={foodSearchQuery}
-                    onChangeText={setFoodSearchQuery}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                  />
-                  {foodSearchQuery.length > 0 && (
-                    <TouchableOpacity activeOpacity={0.85}  onPress={() => setFoodSearchQuery('')} className="p-1">
-                      <X color="#94A3B8" size={16} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                {/* Category Chips */}
-                <View className="mb-3">
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    {FOOD_CATEGORIES.map((category) => {
-                      const active = selectedFoodCategory === category;
-                      return (
-                        <TouchableOpacity activeOpacity={0.85}
-                          key={category}
-                          onPress={() => {
-                            Haptics.selectionAsync();
-                            setSelectedFoodCategory(category);
-                          }}
-                          className={`px-3.5 py-2 rounded-xl mr-2 border ${
-                            active
-                              ? 'bg-[#FF5722] border-[#FF5722]'
-                              : 'bg-gray-50 border-gray-100'
-                          }`}
-                        >
-                          <Text
-                            className={`font-black text-[10px] uppercase tracking-wider ${
-                              active ? 'text-white' : 'text-gray-500'
-                            }`}
-                          >
-                            {category}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-
-                <FlatList
-                  data={filteredFoods}
-                  keyExtractor={(item) => item.id}
-                  showsVerticalScrollIndicator={false}
-                  keyboardShouldPersistTaps="handled"
-                  initialNumToRender={12}
-                  maxToRenderPerBatch={14}
-                  windowSize={5}
-                  className="flex-1"
-                  contentContainerStyle={{ paddingBottom: 24 }}
-                  ListHeaderComponent={
-                    selectedFood && liveFoodMacros ? (
-                      <View className="bg-[#1A1C1E] rounded-[28px] p-5 mb-4 border border-white/10">
-                        <View className="flex-row items-start justify-between mb-3">
-                          <View className="flex-1 pr-3">
-                            <Text className="text-[#FF5722] font-black text-[9px] uppercase tracking-[2px]">
-                              Selected Portion
-                            </Text>
-                            <Text className="text-white font-black text-base tracking-tight mt-0.5">
-                              {selectedFood.name}
-                            </Text>
-                            <Text className="text-white/50 font-bold text-[10px] mt-0.5">
-                              Standard serving: {selectedFood.servingLabel}
-                            </Text>
-                          </View>
-                          <TouchableOpacity
-                            activeOpacity={0.85}
-                            onPress={() => setSelectedFood(null)}
-                            className="bg-white/10 p-2 rounded-xl"
-                          >
-                            <X color="white" size={14} />
-                          </TouchableOpacity>
-                        </View>
-
-                        {/* Quick Gram Presets */}
-                        <View className="flex-row flex-wrap mb-3">
-                          {gramPresets.map((g) => {
-                            const isSelectedGram = Number(servingGrams) === g;
-                            const isDefaultServing =
-                              g === Number(selectedFood.defaultServingGrams) &&
-                              ![50, 100, 150, 200].includes(g);
-                            return (
-                              <TouchableOpacity
-                                activeOpacity={0.85}
-                                key={g}
-                                onPress={() => {
-                                  Haptics.selectionAsync().catch(() => {});
-                                  setServingGrams(String(g));
-                                }}
-                                className={`px-3 py-2 rounded-xl mr-2 mb-2 border ${
-                                  isSelectedGram
-                                    ? 'bg-[#FF5722] border-[#FF5722]'
-                                    : 'bg-white/5 border-white/10'
-                                }`}
-                              >
-                                <Text className="text-white font-black text-[10px]">
-                                  {isDefaultServing ? `${g}g (Serving)` : `${g}g`}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </View>
-
-                        {/* Exact Grams Input + Live Macro Strip */}
-                        <View className="flex-row items-center space-x-3 mb-4">
-                          <View className="bg-white/10 border border-white/15 rounded-2xl px-4 py-2.5 flex-row items-center w-28">
-                            <TextInput
-                              className="flex-1 text-white font-black text-base p-0"
-                              keyboardType="numeric"
-                              value={servingGrams}
-                              onChangeText={setServingGrams}
-                              placeholder="100"
-                              placeholderTextColor="rgba(255,255,255,0.3)"
-                            />
-                            <Text className="text-white/50 font-black text-[10px] uppercase ml-1">g</Text>
-                          </View>
-
-                          <View className="flex-1 bg-white/5 rounded-2xl px-3 py-2.5 flex-row items-center justify-around">
-                            <View className="items-center">
-                              <Text className="text-white font-black text-xs">{liveFoodMacros.calories}</Text>
-                              <Text className="text-white/40 font-bold text-[8px] uppercase">kcal</Text>
-                            </View>
-                            <View className="items-center">
-                              <Text className="text-orange-400 font-black text-xs">
-                                {liveFoodMacros.protein}g
-                              </Text>
-                              <Text className="text-white/40 font-bold text-[8px] uppercase">Prot</Text>
-                            </View>
-                            <View className="items-center">
-                              <Text className="text-emerald-400 font-black text-xs">
-                                {liveFoodMacros.carbs}g
-                              </Text>
-                              <Text className="text-white/40 font-bold text-[8px] uppercase">Carb</Text>
-                            </View>
-                            <View className="items-center">
-                              <Text className="text-blue-400 font-black text-xs">
-                                {liveFoodMacros.fats}g
-                              </Text>
-                              <Text className="text-white/40 font-bold text-[8px] uppercase">Fat</Text>
-                            </View>
-                          </View>
-                        </View>
-
-                        {/* 1-Tap Log CTA */}
-                        <TouchableOpacity
-                          activeOpacity={0.85}
-                          onPress={handleLogDatabaseFood}
-                          disabled={liveFoodMacros.grams <= 0 || submittingFood}
-                          className={`py-4 rounded-2xl items-center ${
-                            liveFoodMacros.grams > 0 ? 'bg-[#FF5722]' : 'bg-white/10'
-                          }`}
-                        >
-                          <Text className="text-white font-black text-xs uppercase tracking-wider px-2" numberOfLines={1}>
-                            {submittingFood
-                              ? 'Logging...'
-                              : `Add ${liveFoodMacros.calories} kcal • ${foodData.type}`}
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    ) : null
-                  }
-                  renderItem={({ item }) => {
-                    const isSelected = selectedFood?.id === item.id;
-                    return (
-                      <TouchableOpacity
-                        activeOpacity={0.85}
-                        onPress={() => {
-                          Haptics.selectionAsync().catch(() => {});
-                          setSelectedFood(item);
-                          setServingGrams(String(item.defaultServingGrams || 100));
-                        }}
-                        className={`p-4 rounded-[22px] mb-2.5 border flex-row items-center justify-between ${
-                          isSelected
-                            ? 'bg-orange-50/70 border-[#FF5722]'
-                            : 'bg-gray-50/70 border-gray-100'
-                        }`}
-                      >
-                        <View className="flex-1 pr-3">
-                          <Text
-                            className="text-gray-900 font-black text-sm leading-tight tracking-tight"
-                            numberOfLines={2}
-                          >
-                            {item.name}
-                          </Text>
-                          <Text className="text-gray-400 font-bold text-[10px] mt-0.5">
-                            {item.servingLabel} • {item.category}
-                          </Text>
-                          <Text className="text-gray-500 font-black text-[10px] mt-1">
-                            Per 100g: P {item.per100g.protein}g • C {item.per100g.carbs}g • F{' '}
-                            {item.per100g.fats}g
-                          </Text>
-                        </View>
-                        <View className="items-end">
-                          <Text className="text-gray-900 font-black text-sm">
-                            {item.per100g.calories}
-                          </Text>
-                          <Text className="text-gray-400 font-bold text-[8px] uppercase">
-                            kcal/100g
-                          </Text>
-                          {isSelected && (
-                            <View className="mt-1">
-                              <CheckCircle2 color="#FF5722" size={16} />
-                            </View>
-                          )}
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  }}
-                  ListEmptyComponent={
-                    <View className="py-10 items-center">
-                      <Text className="text-gray-400 font-bold text-xs">
-                        No matching foods found. Try another search or use Custom Meal.
-                      </Text>
-                    </View>
-                  }
-                />
-              </View>
-            ) : (
-              <ScrollView
-                showsVerticalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                className="flex-1"
-              >
-                <View className="space-y-4 pb-8">
-                  <View className="bg-gray-50 border border-gray-100 rounded-[28px] p-5">
-                    <Text className="text-gray-900 font-black text-xs uppercase tracking-wider mb-3">
-                      Meal Name
-                    </Text>
-                    <TextInput
-                      className="bg-white border border-gray-100 rounded-2xl px-4 py-3.5 text-gray-900 font-bold"
-                      placeholder="e.g. Homemade Protein Bowl"
-                      placeholderTextColor="#94A3B8"
-                      value={foodData.name}
-                      onChangeText={(val) => setFoodData((prev) => ({ ...prev, name: val }))}
-                    />
-                  </View>
-
-                  <View className="bg-gray-50 border border-gray-100 rounded-[28px] p-5">
-                    <Text className="text-gray-900 font-black text-xs uppercase tracking-wider mb-3">
-                      Total Calories (kcal)
-                    </Text>
-                    <TextInput
-                      className="bg-white border border-gray-100 rounded-2xl px-4 py-3.5 text-gray-900 font-bold"
-                      placeholder="0"
-                      placeholderTextColor="#94A3B8"
-                      keyboardType="numeric"
-                      value={foodData.calories}
-                      onChangeText={(val) => setFoodData((prev) => ({ ...prev, calories: val }))}
-                    />
-                  </View>
-
-                  <View className="bg-gray-50 border border-gray-100 rounded-[28px] p-5">
-                    <Text className="text-gray-900 font-black text-xs uppercase tracking-wider mb-4">
-                      Macronutrients (grams)
-                    </Text>
-                    <View className="flex-row space-x-3">
-                      {[
-                        { label: 'Prot', key: 'protein', color: 'bg-orange-500' },
-                        { label: 'Carb', key: 'carbs', color: 'bg-green-500' },
-                        { label: 'Fat', key: 'fats', color: 'bg-blue-500' },
-                      ].map((macro) => (
-                        <View key={macro.key} className="flex-1">
-                          <View className={`${macro.color} w-8 h-1 rounded-full mb-2.5`} />
-                          <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest mb-2">
-                            {macro.label}
-                          </Text>
-                          <TextInput
-                            className="bg-white border border-gray-100 rounded-xl px-3 py-3 text-gray-900 font-black text-center"
-                            placeholder="0"
-                            placeholderTextColor="#94A3B8"
-                            keyboardType="numeric"
-                            value={foodData[macro.key]}
-                            onChangeText={(val) =>
-                              setFoodData((prev) => ({ ...prev, [macro.key]: val }))
-                            }
-                          />
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-
-                  <TouchableOpacity activeOpacity={0.85}
-                    onPress={handleAddCustomMeal}
-                    disabled={!foodData.name.trim() || !foodData.calories || submittingFood}
-                    className={`py-5 rounded-[28px] items-center mt-2 ${
-                      foodData.name.trim() && foodData.calories
-                        ? 'bg-[#1A1C1E] shadow-xl shadow-gray-900/20'
-                        : 'bg-gray-200'
-                    }`}
-                  >
-                    <Text className="text-white font-black uppercase tracking-[3px] text-xs">
-                      {submittingFood ? 'Saving...' : `Log Custom ${foodData.type}`}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </ScrollView>
-            )}
-          </Animated.View>
-        </KeyboardAvoidingView>
-      </Modal>
+        onClose={() => setShowFoodModal(false)}
+        onLogMeal={insertMealRecord}
+      />
     </SafeAreaView>
   );
 }

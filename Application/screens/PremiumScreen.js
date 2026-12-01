@@ -10,6 +10,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -203,11 +204,25 @@ export default function PremiumScreen({ navigation }) {
     },
   ];
 
+  const annualPrimaryPrice =
+    offerings?.annualPackage?.product?.pricePerMonthString ||
+    offerings?.annualPackage?.product?.priceString ||
+    '$5.99';
+  const annualSubunitLabel = offerings?.annualPackage?.product?.pricePerMonthString
+    ? 'per month'
+    : offerings?.annualPackage?.product?.priceString
+      ? 'per year'
+      : 'per month';
+  const monthlyPrimaryPrice = offerings?.monthlyPackage?.product?.priceString || '$9.99';
+
   return (
     <View className="flex-1 bg-[#0A0A0A]">
+      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
       <Modal
         visible={statusModal.visible}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
         onRequestClose={() => setStatusModal((prev) => ({ ...prev, visible: false }))}
       >
@@ -375,9 +390,9 @@ export default function PremiumScreen({ navigation }) {
                     </Text>
                   </View>
                   <View className="items-end shrink-0">
-                    <Text className="text-white font-black text-3xl">$5.99</Text>
+                    <Text className="text-white font-black text-3xl">{annualPrimaryPrice}</Text>
                     <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest">
-                      per month
+                      {annualSubunitLabel}
                     </Text>
                   </View>
                 </View>
@@ -400,7 +415,7 @@ export default function PremiumScreen({ navigation }) {
                   </Text>
                 </View>
                 <View className="items-end shrink-0">
-                  <Text className="text-white font-black text-2xl">$9.99</Text>
+                  <Text className="text-white font-black text-2xl">{monthlyPrimaryPrice}</Text>
                   <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest">
                     per month
                   </Text>

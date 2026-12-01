@@ -15,10 +15,12 @@ import {
   Platform,
   KeyboardAvoidingView,
   useWindowDimensions,
+  Switch,
+  LayoutAnimation,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
 import { LineChart, BarChart } from 'react-native-chart-kit';
@@ -48,11 +50,18 @@ import {
   BarChart3,
   Award,
   Lock,
+  Bell,
+  Clock,
+  RefreshCw,
+  Settings,
+  ChevronDown,
 } from 'lucide-react-native';
 import {
   aggregateRecord,
+  getGrantedPermissions,
   getSdkStatus,
   initialize,
+  openHealthConnectSettings,
   requestPermission,
   SdkAvailabilityStatus,
 } from '../services/healthConnectSafe';
@@ -65,6 +74,21 @@ import {
   calculateMuscleRecovery,
   calculateStreak,
 } from '../services/smartEngine';
+import {
+  DEFAULT_SMART_NOTIFICATION_PREFS,
+  loadSmartNotificationPrefs,
+  saveSmartNotificationPrefs,
+  syncSmartNotifications,
+  sendTestSmartNotification,
+  inferPreferredWorkoutHour,
+} from '../services/smartNotifications';
+
+const REMINDER_SLOTS = [
+  { id: 'auto', label: 'Auto', hour: null, minute: 30 },
+  { id: 'morning', label: '08:30', hour: 8, minute: 30 },
+  { id: 'midday', label: '13:00', hour: 13, minute: 0 },
+  { id: 'evening', label: '18:00', hour: 18, minute: 0 },
+];
 
 const RECOVERY_MUSCLE_LIST = [
   { key: 'chest', label: 'Chest' },
@@ -164,6 +188,7 @@ function getRecoveryMeta(pct) {
 
 export default function ProfileScreen({ navigation }) {
   const { width: windowWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const scrollRef = useRef(null);
   const hasLoadedOnce = useRef(false);
   const isFocusedRef = useRef(false);
@@ -214,6 +239,12 @@ export default function ProfileScreen({ navigation }) {
     daily_calories: 0,
     daily_distance: 0,
   });
+
+  const [notifPrefs, setNotifPrefs] = useState(DEFAULT_SMART_NOTIFICATION_PREFS);
+  const [notifExpanded, setNotifExpanded] = useState(false);
+  const [sendingTestNotif, setSendingTestNotif] = useState(false);
+  const [learnedWorkoutHour, setLearnedWorkoutHour] = useState(17);
+  const smartSessionsRef = useRef([]);
 
   const [editData, setEditData] = useState({
     first_name: '',
@@ -356,6 +387,8 @@ export default function ProfileScreen({ navigation }) {
       const computedRecovery = calculateMuscleRecovery(safeSessions);
       const currentStreak = calculateStreak(safeSessions);
 
+      smartSessionsRef.current = safeSessions;
+      setLearnedWorkoutHour(inferPreferredWorkoutHour(safeSessions));
       setAnalytics(computedAnalytics);
       setMuscleRecovery(computedRecovery);
       setStats({
@@ -390,15 +423,22 @@ export default function ProfileScreen({ navigation }) {
       });
       setTrainers(uniqueTrainers);
 
+      const hasEliteAccess = Boolean(
+        profileData?.is_premium || profileData?.role === 'trainer' || profileData?.role === 'admin'
+      );
       const purchasedIdSet = new Set(purchasesData.map((p) => p.program_id).filter(Boolean));
       const accessiblePrograms = allActivePrograms.filter(
-        (prog) => !prog.is_premium || Number(prog.price) === 0 || purchasedIdSet.has(prog.id)
+        (prog) =>
+          hasEliteAccess ||
+          !prog.is_premium ||
+          Number(prog.price) === 0 ||
+          purchasedIdSet.has(prog.id)
       );
       setMyPrograms(accessiblePrograms);
 
       hasLoadedOnce.current = true;
     } catch (error) {
-      console.error('Error fetching profile:', error);
+      if (__DEV__) console.error('Error fetching profile:', error);
     } finally {
       setTrainersLoading(false);
       setProgramsLoading(false);
@@ -417,26 +457,36 @@ export default function ProfileScreen({ navigation }) {
 
     try {
       const sdkStatus = await getSdkStatus();
-      if (
-        sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE &&
-        sdkStatus !== SdkAvailabilityStatus.SDK_INSTALLED
-      ) {
+      if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE) {
         setHealthConnectAvailable(false);
-        return null;
+        return {
+          unavailable: true,
+          needsUpdate:
+            sdkStatus === SdkAvailabilityStatus.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED,
+        };
       }
 
       const isInitialized = await initialize();
       if (!isInitialized) {
         setHealthConnectAvailable(false);
-        return null;
+        return { unavailable: true };
       }
 
+      let grantedPermissions = [];
       if (promptForPermission) {
-        await requestPermission([
+        grantedPermissions = await requestPermission([
           { accessType: 'read', recordType: 'Steps' },
           { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
           { accessType: 'read', recordType: 'Distance' },
         ]);
+        if (!Array.isArray(grantedPermissions) || grantedPermissions.length === 0) {
+          return { permissionDenied: true };
+        }
+      } else {
+        grantedPermissions = await getGrantedPermissions();
+        if (!Array.isArray(grantedPermissions) || grantedPermissions.length === 0) {
+          return null;
+        }
       }
 
       const startTime = new Date();
@@ -450,26 +500,32 @@ export default function ProfileScreen({ navigation }) {
         endTime: endTime.toISOString(),
       };
 
-      const [stepsResult, caloriesResult, distanceResult] = await Promise.all([
+      const [stepsRes, caloriesRes, distanceRes] = await Promise.allSettled([
         aggregateRecord({ recordType: 'Steps', timeRangeFilter }),
         aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter }),
         aggregateRecord({ recordType: 'Distance', timeRangeFilter }),
       ]);
 
+      const stepsResult = stepsRes.status === 'fulfilled' ? stepsRes.value : {};
+      const caloriesResult = caloriesRes.status === 'fulfilled' ? caloriesRes.value : {};
+      const distanceResult = distanceRes.status === 'fulfilled' ? distanceRes.value : {};
+
+      setHealthConnectAvailable(true);
       return {
         daily_steps: stepsResult?.COUNT_TOTAL || 0,
         daily_calories: Math.round(caloriesResult?.ACTIVE_CALORIES_TOTAL?.inKilocalories || 0),
         daily_distance: Number((distanceResult?.DISTANCE?.inKilometers || 0).toFixed(2)),
       };
     } catch (error) {
-      setHealthConnectAvailable(false);
       return null;
     }
   };
 
   const syncHealthConnectData = async (promptForPermission = false) => {
     const dailyData = await fetchHealthConnectMetrics(promptForPermission);
-    if (!dailyData) return null;
+    if (!dailyData || dailyData.permissionDenied || dailyData.unavailable) {
+      return dailyData;
+    }
 
     const user = await getAuthenticatedUser();
     if (user) {
@@ -520,7 +576,11 @@ export default function ProfileScreen({ navigation }) {
     try {
       setHealthConnectConnecting(true);
       const synced = await syncHealthConnectData(true);
-      if (synced) {
+      if (synced?.permissionDenied) {
+        showToast('Health Connect permissions were not granted', 'error');
+      } else if (synced?.needsUpdate) {
+        showToast('Install or update Health Connect from Play Store', 'error');
+      } else if (synced && !synced.unavailable) {
         showToast('Health Connect synced successfully', 'success');
       } else {
         showToast('Health Connect is unavailable on this device', 'error');
@@ -532,10 +592,112 @@ export default function ProfileScreen({ navigation }) {
     }
   };
 
+  const handleHealthConnectRefresh = async () => {
+    try {
+      setHealthConnectConnecting(true);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      const synced = await syncHealthConnectData(false);
+      if (synced && !synced.permissionDenied && !synced.unavailable) {
+        showToast('Health Connect data refreshed', 'success');
+      } else {
+        const reSynced = await syncHealthConnectData(true);
+        if (reSynced && !reSynced.permissionDenied && !reSynced.unavailable) {
+          showToast('Health Connect synced successfully', 'success');
+        } else {
+          showToast('Check Health Connect permissions in settings', 'error');
+        }
+      }
+    } catch {
+      showToast('Unable to sync Health Connect', 'error');
+    } finally {
+      setHealthConnectConnecting(false);
+    }
+  };
+
+  const handleOpenHealthConnectManage = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const opened = openHealthConnectSettings();
+    if (!opened) {
+      showToast('Health Connect settings unavailable on this device', 'error');
+    }
+  };
+
+  const handleHealthConnectDisconnect = async () => {
+    try {
+      setHealthConnectConnecting(true);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      const user = await getAuthenticatedUser();
+      if (user) {
+        await Promise.allSettled([
+          supabase
+            .from('user_integrations')
+            .update({ is_active: false, updated_at: new Date().toISOString() })
+            .eq('user_id', user.id)
+            .eq('provider', 'health_connect'),
+          supabase
+            .from('profiles')
+            .update({ google_fit_connected: false, updated_at: new Date().toISOString() })
+            .eq('id', user.id),
+        ]);
+      }
+      setProfile((prev) => (prev ? { ...prev, google_fit_connected: false } : prev));
+      setHealthConnectData({ daily_steps: 0, daily_calories: 0, daily_distance: 0 });
+      showToast('Health Connect disconnected', 'success');
+    } catch {
+      showToast('Unable to disconnect Health Connect', 'error');
+    } finally {
+      setHealthConnectConnecting(false);
+    }
+  };
+
+  useEffect(() => {
+    loadSmartNotificationPrefs().then(setNotifPrefs).catch(() => {});
+  }, []);
+
+  const handleUpdateNotifPrefs = async (patch) => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      const updated = await saveSmartNotificationPrefs({ ...notifPrefs, ...patch });
+      setNotifPrefs(updated);
+      const res = await syncSmartNotifications({
+        sessions: smartSessionsRef.current,
+        goal: profile?.goal || 'muscle_gain',
+        requestPermission: Boolean(updated.enabled),
+        force: true,
+      });
+      if (updated.enabled && res?.permissionGranted === false) {
+        showToast('Enable notifications in Android settings', 'error');
+      } else if (updated.enabled) {
+        showToast('Smart notifications updated', 'success');
+      } else {
+        showToast('Smart notifications paused', 'success');
+      }
+    } catch {
+      showToast('Could not update notification settings', 'error');
+    }
+  };
+
+  const handleSendTestNotification = async () => {
+    try {
+      setSendingTestNotif(true);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      const ok = await sendTestSmartNotification();
+      if (ok) {
+        showToast('Test notification arriving in 2s', 'success');
+      } else {
+        showToast('Allow notification permissions first', 'error');
+      }
+    } catch {
+      showToast('Unable to schedule test notification', 'error');
+    } finally {
+      setSendingTestNotif(false);
+    }
+  };
+
   useEffect(() => {
     if (profile?.google_fit_connected) {
       syncHealthConnectData(false).catch((error) => {
-        console.error('Error refreshing Health Connect data:', error);
+        if (__DEV__) console.error('Error refreshing Health Connect data:', error);
       });
     }
   }, [profile?.google_fit_connected]);
@@ -954,11 +1116,6 @@ export default function ProfileScreen({ navigation }) {
               SYNCING YOUR PROFILE...
             </Text>
           </View>
-          {!isPremium && (
-            <View className="absolute bottom-10 w-full px-10">
-              <AdBanner isPremium={isPremium} />
-            </View>
-          )}
         </View>
       ) : (
         <ScrollView
@@ -1150,6 +1307,46 @@ export default function ProfileScreen({ navigation }) {
                     </Text>
                   </View>
                 </View>
+
+                <View className="flex-row mt-4 space-x-2">
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={handleHealthConnectRefresh}
+                    disabled={healthConnectConnecting}
+                    className="flex-1 bg-white border border-green-200 py-2.5 px-3 rounded-xl flex-row items-center justify-center"
+                  >
+                    {healthConnectConnecting ? (
+                      <ActivityIndicator size="small" color="#059669" />
+                    ) : (
+                      <>
+                        <RefreshCw color="#059669" size={14} />
+                        <Text className="text-green-700 font-black text-[11px] uppercase tracking-wider ml-1.5">
+                          Sync
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={handleOpenHealthConnectManage}
+                    className="flex-1 bg-white border border-green-200 py-2.5 px-3 rounded-xl flex-row items-center justify-center"
+                  >
+                    <Settings color="#059669" size={14} />
+                    <Text className="text-green-700 font-black text-[11px] uppercase tracking-wider ml-1.5">
+                      Manage
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={handleHealthConnectDisconnect}
+                    disabled={healthConnectConnecting}
+                    className="bg-red-50 border border-red-200 py-2.5 px-3 rounded-xl items-center justify-center"
+                  >
+                    <Text className="text-red-600 font-black text-[11px] uppercase tracking-wider">
+                      Unlink
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             ) : healthConnectAvailable ? (
               <TouchableOpacity activeOpacity={0.85}
@@ -1178,16 +1375,215 @@ export default function ProfileScreen({ navigation }) {
               </TouchableOpacity>
             ) : (
               <View className="bg-amber-50 rounded-[32px] p-4 border border-amber-200">
-                <View className="flex-row items-center">
-                  <View className="bg-amber-500/10 p-2 rounded-xl">
-                    <Heart color="#F59E0B" size={16} fill="#F59E0B33" />
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-row items-center flex-1 pr-2">
+                    <View className="bg-amber-500/10 p-2 rounded-xl">
+                      <Heart color="#F59E0B" size={16} fill="#F59E0B33" />
+                    </View>
+                    <Text className="text-[11px] font-black text-amber-700 uppercase tracking-wider ml-3 flex-1" numberOfLines={1}>
+                      Health Connect: Unavailable
+                    </Text>
                   </View>
-                  <Text className="text-[10px] font-black text-amber-700 uppercase tracking-wider ml-3 flex-1" numberOfLines={1}>
-                    Health Connect: Unavailable
-                  </Text>
+                  {Platform.OS === 'android' && (
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      onPress={handleHealthConnectConnect}
+                      disabled={healthConnectConnecting}
+                      className="bg-white border border-amber-300 px-3 py-1.5 rounded-xl"
+                    >
+                      <Text className="text-amber-700 font-black text-[10px] uppercase tracking-wider">
+                        Retry
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
               </View>
             )}
+          </FadeInView>
+
+          {/* SMART NOTIFICATIONS (FOLDABLE) */}
+          <FadeInView
+            delay={350}
+            trigger={refreshKey}
+            style={{ paddingHorizontal: 24, marginTop: 18 }}
+            ready={!loading}
+          >
+            <View className="bg-white rounded-[32px] p-5 border border-gray-100 shadow-lg shadow-gray-100/60">
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                  setNotifExpanded((prev) => !prev);
+                }}
+                className="flex-row items-center justify-between"
+              >
+                <View className="flex-row items-center flex-1 pr-2">
+                  <View className="bg-orange-500/10 p-3 rounded-xl">
+                    <Bell color="#FF5722" size={20} />
+                  </View>
+                  <View className="ml-3 flex-1">
+                    <Text className="text-[10px] font-black text-[#FF5722] uppercase tracking-wider mb-0.5" numberOfLines={1}>
+                      Smart Alerts
+                    </Text>
+                    <Text className="text-base font-black text-gray-900" numberOfLines={1}>
+                      Notifications
+                    </Text>
+                    <Text className="text-gray-400 text-[11px] font-semibold mt-0.5" numberOfLines={1}>
+                      {notifPrefs.enabled
+                        ? notifPrefs.reminderHour === null
+                          ? `Active • Auto ~${String(learnedWorkoutHour).padStart(2, '0')}:30`
+                          : `Active • ${String(notifPrefs.reminderHour).padStart(2, '0')}:${String(
+                              notifPrefs.reminderMinute || 0
+                            ).padStart(2, '0')}`
+                        : 'Paused • Tap to configure'}
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="flex-row items-center shrink-0">
+                  <Switch
+                    value={Boolean(notifPrefs.enabled)}
+                    onValueChange={(val) => {
+                      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                      handleUpdateNotifPrefs({ enabled: val });
+                    }}
+                    trackColor={{ false: '#E2E8F0', true: '#FF5722' }}
+                    thumbColor="#FFFFFF"
+                  />
+                  <View
+                    style={{
+                      transform: [{ rotate: notifExpanded ? '180deg' : '0deg' }],
+                    }}
+                    className="ml-2 bg-gray-100 p-2 rounded-xl"
+                  >
+                    <ChevronDown color="#64748B" size={16} />
+                  </View>
+                </View>
+              </TouchableOpacity>
+
+              {notifExpanded && (
+                <View className="mt-4 pt-4 border-t border-gray-100">
+                  <Text className="text-gray-400 text-xs font-medium mb-3 leading-5">
+                    Adaptive alerts for streak protection, muscle recovery readiness, and daily water & calorie targets.
+                  </Text>
+
+                  {notifPrefs.enabled ? (
+                    <>
+                      <View className="flex-row items-center justify-between py-2">
+                        <View className="flex-1 pr-3">
+                          <Text className="text-gray-900 font-bold text-sm">Workout & Streak Saver</Text>
+                          <Text className="text-gray-400 text-[11px] font-medium">
+                            Adapts to your training rhythm and recovery
+                          </Text>
+                        </View>
+                        <Switch
+                          value={Boolean(notifPrefs.workoutReminders)}
+                          onValueChange={(val) => handleUpdateNotifPrefs({ workoutReminders: val })}
+                          trackColor={{ false: '#E2E8F0', true: '#FF5722' }}
+                          thumbColor="#FFFFFF"
+                        />
+                      </View>
+
+                      <View className="flex-row items-center justify-between py-2">
+                        <View className="flex-1 pr-3">
+                          <Text className="text-gray-900 font-bold text-sm">Hydration & Calorie Nudges</Text>
+                          <Text className="text-gray-400 text-[11px] font-medium">
+                            Only alerts when you fall behind daily targets
+                          </Text>
+                        </View>
+                        <Switch
+                          value={Boolean(notifPrefs.hydrationAndFuel)}
+                          onValueChange={(val) => handleUpdateNotifPrefs({ hydrationAndFuel: val })}
+                          trackColor={{ false: '#E2E8F0', true: '#FF5722' }}
+                          thumbColor="#FFFFFF"
+                        />
+                      </View>
+
+                      <View className="flex-row items-center justify-between py-2">
+                        <View className="flex-1 pr-3">
+                          <Text className="text-gray-900 font-bold text-sm">Muscle Recovery Ready</Text>
+                          <Text className="text-gray-400 text-[11px] font-medium">
+                            Notifies when fatigued muscles hit 85%+ readiness
+                          </Text>
+                        </View>
+                        <Switch
+                          value={Boolean(notifPrefs.recoveryAlerts)}
+                          onValueChange={(val) => handleUpdateNotifPrefs({ recoveryAlerts: val })}
+                          trackColor={{ false: '#E2E8F0', true: '#FF5722' }}
+                          thumbColor="#FFFFFF"
+                        />
+                      </View>
+
+                      <View className="mt-3 pt-3 border-t border-gray-100">
+                        <View className="flex-row items-center mb-2.5">
+                          <Clock color="#64748B" size={13} />
+                          <Text className="text-gray-500 font-black text-[10px] uppercase tracking-widest ml-1.5">
+                            Reminder Time{' '}
+                            {notifPrefs.reminderHour === null
+                              ? `(Auto ~${String(learnedWorkoutHour).padStart(2, '0')}:30)`
+                              : ''}
+                          </Text>
+                        </View>
+                        <View className="flex-row space-x-2 mb-2">
+                          {REMINDER_SLOTS.map((slot) => {
+                            const isSelected = notifPrefs.reminderHour === slot.hour;
+                            return (
+                              <TouchableOpacity
+                                key={slot.id}
+                                activeOpacity={0.85}
+                                onPress={() =>
+                                  handleUpdateNotifPrefs({
+                                    reminderHour: slot.hour,
+                                    reminderMinute: slot.minute,
+                                  })
+                                }
+                                className={`flex-1 py-2.5 rounded-xl items-center border ${
+                                  isSelected
+                                    ? 'bg-[#1A1C1E] border-[#1A1C1E]'
+                                    : 'bg-gray-50 border-gray-200'
+                                }`}
+                              >
+                                <Text
+                                  className={`text-[11px] font-black ${
+                                    isSelected ? 'text-white' : 'text-gray-600'
+                                  }`}
+                                  numberOfLines={1}
+                                >
+                                  {slot.label}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+
+                        <TouchableOpacity
+                          activeOpacity={0.85}
+                          onPress={handleSendTestNotification}
+                          disabled={sendingTestNotif}
+                          className="mt-2 bg-orange-50 border border-orange-200 py-3 rounded-2xl items-center flex-row justify-center"
+                        >
+                          {sendingTestNotif ? (
+                            <ActivityIndicator size="small" color="#FF5722" />
+                          ) : (
+                            <>
+                              <Bell color="#FF5722" size={14} />
+                              <Text className="text-[#FF5722] font-black text-xs uppercase tracking-widest ml-2">
+                                Send Test Notification
+                              </Text>
+                            </>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    </>
+                  ) : (
+                    <Text className="text-gray-400 text-xs font-semibold">
+                      Turn on the switch above to customize reminders and recovery alerts.
+                    </Text>
+                  )}
+                </View>
+              )}
+            </View>
           </FadeInView>
 
           {/* PREMIUM UPGRADE BANNER */}
@@ -1581,7 +1977,7 @@ export default function ProfileScreen({ navigation }) {
               </View>
 
               <View className="items-center">
-                <Text className="text-gray-400 font-bold text-[10px] mb-1">Version 1.0.0</Text>
+                <Text className="text-gray-400 font-bold text-[10px] mb-1">Version 1.0.1</Text>
                 <Text className="text-gray-400 font-bold text-[10px]">
                   Copyright 2026 milanwebportal.com
                 </Text>
@@ -1595,10 +1991,19 @@ export default function ProfileScreen({ navigation }) {
       <Modal
         visible={showAnalyticsModal}
         animationType="slide"
-        presentationStyle="pageSheet"
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setShowAnalyticsModal(false)}
       >
-        <SafeAreaView className="flex-1 bg-gray-50" edges={['top', 'bottom']}>
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: '#FFFFFF',
+            paddingTop: insets.top,
+            paddingBottom: insets.bottom,
+          }}
+        >
+          <View className="flex-1 bg-gray-50">
           <View className="bg-white px-6 py-4 border-b border-gray-100 flex-row items-center justify-between">
             <View className="flex-1 pr-3">
               <View className="flex-row items-center">
@@ -1947,7 +2352,8 @@ export default function ProfileScreen({ navigation }) {
               })}
             </View>
           </ScrollView>
-        </SafeAreaView>
+          </View>
+        </View>
       </Modal>
 
       {/* QUICK BODY WEIGHT LOGGER MODAL */}
@@ -1955,6 +2361,8 @@ export default function ProfileScreen({ navigation }) {
         visible={showWeightModal}
         animationType="fade"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setShowWeightModal(false)}
       >
         <KeyboardAvoidingView
@@ -2037,6 +2445,8 @@ export default function ProfileScreen({ navigation }) {
         visible={showEditModal}
         animationType="fade"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setShowEditModal(false)}
       >
         <KeyboardAvoidingView
@@ -2044,8 +2454,11 @@ export default function ProfileScreen({ navigation }) {
           className="flex-1 bg-black/60 justify-end"
         >
           <Animated.View
-            style={{ transform: [{ translateY: editSlideAnim }] }}
-            className="bg-white rounded-t-[40px] p-8 pb-10 h-[88%] shadow-2xl shadow-black overflow-visible"
+            style={{
+              transform: [{ translateY: editSlideAnim }],
+              paddingBottom: Math.max(insets.bottom, 12) + 12,
+            }}
+            className="bg-white rounded-t-[40px] pt-8 px-8 h-[88%] shadow-2xl shadow-black overflow-visible"
           >
             <View
               style={{
@@ -2191,6 +2604,8 @@ export default function ProfileScreen({ navigation }) {
         visible={showSignOutModal}
         animationType="fade"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setShowSignOutModal(false)}
       >
         <View className="flex-1 bg-black/60 justify-center items-center px-6">
@@ -2226,6 +2641,8 @@ export default function ProfileScreen({ navigation }) {
         visible={showDeleteAccountModal}
         animationType="fade"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => {
           if (!deletingAccount) {
             setShowDeleteAccountModal(false);

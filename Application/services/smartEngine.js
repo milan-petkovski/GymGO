@@ -981,11 +981,12 @@ export function generateSmartRoutine({
   goalType = 'muscle_gain',
   templates = [],
   recentSessions = [],
+  referenceTimeMs = Date.now(),
 } = {}) {
   const effectiveGoal = String(goalType || profile?.goal || profile?.goal_type || 'muscle_gain')
     .toLowerCase()
     .trim();
-  const muscleRecovery = calculateMuscleRecovery(recentSessions);
+  const muscleRecovery = calculateMuscleRecovery(recentSessions, referenceTimeMs);
   const splitName = resolveSplitName(effectiveGoal, profile?.activity_level);
 
   const avgSystemicRecovery = Math.round(

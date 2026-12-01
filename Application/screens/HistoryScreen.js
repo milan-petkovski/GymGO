@@ -13,7 +13,7 @@ import {
   Linking,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Calendar,
   ChevronRight,
@@ -51,6 +51,7 @@ function quick1RM(weightKg, reps) {
 
 export default function HistoryScreen({ navigation }) {
   const { width: screenWidth } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -199,7 +200,7 @@ export default function HistoryScreen({ navigation }) {
         setPage(pageToFetch);
       }
     } catch (e) {
-      console.error('History fetch error:', e);
+      if (__DEV__) console.error('History fetch error:', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -243,12 +244,18 @@ export default function HistoryScreen({ navigation }) {
     if (!selectedSession || deleting) return;
     setDeleting(true);
     try {
+      const user = await getAuthenticatedUser();
+      if (!user) throw new Error('Authentication required');
       const sessExIds = (selectedSession.workout_session_exercises || []).map((se) => se.id);
       if (sessExIds.length > 0) {
         await supabase.from('exercise_sets').delete().in('session_exercise_id', sessExIds);
         await supabase.from('workout_session_exercises').delete().eq('session_id', selectedSession.id);
       }
-      const { error } = await supabase.from('workout_sessions').delete().eq('id', selectedSession.id);
+      const { error } = await supabase
+        .from('workout_sessions')
+        .delete()
+        .eq('id', selectedSession.id)
+        .eq('user_id', user.id);
       if (error) throw error;
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -256,7 +263,7 @@ export default function HistoryScreen({ navigation }) {
       setSelectedSession(null);
       await fetchProfileAndHistory(0, true, selectedDay);
     } catch (err) {
-      console.error('Delete session error:', err);
+      if (__DEV__) console.error('Delete session error:', err);
     } finally {
       setDeleting(false);
     }
@@ -502,11 +509,6 @@ export default function HistoryScreen({ navigation }) {
           <Text className="text-gray-400 font-bold mt-4 uppercase text-[10px] tracking-[3px]">
             Syncing Training Logs...
           </Text>
-          {!isPremium && (
-            <View className="absolute bottom-10 w-full px-6">
-              <AdBanner isPremium={isPremium} />
-            </View>
-          )}
         </View>
       ) : (
         <FlatList
@@ -599,13 +601,18 @@ export default function HistoryScreen({ navigation }) {
         visible={Boolean(selectedSession)}
         animationType="fade"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => {
           setConfirmDelete(false);
           setSelectedSession(null);
         }}
       >
         <View className="flex-1 bg-black/60 justify-end">
-          <View className="bg-white rounded-t-[44px] p-7 pb-10 h-[84%] shadow-2xl">
+          <View
+            style={{ paddingBottom: Math.max(insets.bottom, 16) + 16 }}
+            className="bg-white rounded-t-[44px] p-7 h-[84%] shadow-2xl"
+          >
             <View className="flex-row justify-between items-start mb-5">
               <View className="flex-1 mr-4">
                 <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-[3px] mb-1">

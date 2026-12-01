@@ -10,15 +10,14 @@ import {
   ActivityIndicator,
   Linking,
   RefreshControl,
-  TextInput,
   Modal,
   Platform,
-  KeyboardAvoidingView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   initialize,
   readRecords,
+  getGrantedPermissions,
   getSdkStatus,
   SdkAvailabilityStatus,
 } from '../services/healthConnectSafe';
@@ -53,9 +52,12 @@ import { startOfDay, format } from 'date-fns';
 import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
+import FoodLogModal from '../components/FoodLogModal';
+import HydrationModal from '../components/HydrationModal';
 import { calculateNutritionTargets, calculateStreak } from '../services/smartEngine';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
 import { loadActiveWorkoutDraft, clearActiveWorkoutDraft } from '../services/activeWorkoutStorage';
+import { syncSmartNotifications } from '../services/smartNotifications';
 
 const COACH_EMAIL = 'contact@milanwebportal.com';
 const GYMGO_TEAM_IMG = require('../assets/gymgo-team.jpg');
@@ -137,15 +139,22 @@ const AnimatedCounter = React.memo(function AnimatedCounter({
   duration = 550,
   delay = 0,
   suffix = '',
+  decimals = 0,
 }) {
-  const target = parseInt(value, 10) || 0;
+  const factor = Math.pow(10, decimals);
+  const parseVal = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return decimals > 0 ? Math.round(n * factor) / factor : Math.round(n);
+  };
+  const target = parseVal(value);
   const [count, setCount] = useState(target);
   const prevValue = useRef(target);
   const renderedRef = useRef(target);
 
   useEffect(() => {
     const start = prevValue.current;
-    const end = parseInt(value, 10) || 0;
+    const end = parseVal(value);
 
     if (start === end) {
       if (renderedRef.current !== end) {
@@ -163,7 +172,9 @@ const AnimatedCounter = React.memo(function AnimatedCounter({
         if (!startTime) startTime = timestamp;
         const progress = Math.min((timestamp - startTime) / duration, 1);
         const eased = 1 - Math.pow(1 - progress, 3);
-        const currentCount = Math.round(start + eased * (end - start));
+        const rawCurrent = start + eased * (end - start);
+        const currentCount =
+          decimals > 0 ? Math.round(rawCurrent * factor) / factor : Math.round(rawCurrent);
 
         if (currentCount !== renderedRef.current) {
           renderedRef.current = currentCount;
@@ -183,11 +194,18 @@ const AnimatedCounter = React.memo(function AnimatedCounter({
       clearTimeout(timeout);
       if (animationFrame) cancelAnimationFrame(animationFrame);
     };
-  }, [value, duration, delay]);
+  }, [value, duration, delay, decimals, factor]);
+
+  const formatted =
+    decimals > 0
+      ? Number.isInteger(count)
+        ? String(count)
+        : count.toFixed(decimals).replace(/\.?0+$/, '')
+      : count.toLocaleString();
 
   return (
     <>
-      {count.toLocaleString()}
+      {formatted}
       {suffix}
     </>
   );
@@ -197,7 +215,7 @@ const SectionHeader = React.memo(function SectionHeader({ label, title, onPress 
   return (
     <View className="flex-row justify-between items-end mb-6 px-6">
       <View>
-        <Text className="text-gray-400 font-black text-[9px] uppercase tracking-[5px] mb-1.5">
+        <Text className="text-gray-400 font-black text-[10px] uppercase tracking-[4px] mb-1.5">
           {label}
         </Text>
         <Text className="text-2xl font-black text-gray-900 tracking-tighter leading-none">
@@ -248,12 +266,12 @@ export default function HomeScreen({ navigation }) {
   const [celebrated, setCelebrated] = useState(false);
   const [calorieBarWidth, setCalorieBarWidth] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
-  const [manualCalories, setManualCalories] = useState('');
-  const [showCalorieModal, setShowCalorieModal] = useState(false);
+  const [showFoodModal, setShowFoodModal] = useState(false);
   const [showWaterModal, setShowWaterModal] = useState(false);
   const isFocusedRef = useRef(false);
   const hasLoadedOnceRef = useRef(false);
   const lastFetchAtRef = useRef(0);
+  const smartSyncContextRef = useRef({ sessions: [], goal: 'muscle_gain' });
 
   useEffect(() => {
     if (!loading) {
@@ -290,15 +308,18 @@ export default function HomeScreen({ navigation }) {
     if (Platform.OS !== 'android') return null;
     try {
       const sdkStatus = await getSdkStatus();
-      if (
-        sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE &&
-        sdkStatus !== SdkAvailabilityStatus.SDK_INSTALLED
-      ) {
+      if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE) {
         return null;
       }
 
       const isInit = await initialize();
       if (!isInit) return null;
+
+      const granted = await getGrantedPermissions();
+      const hasStepsPerm =
+        Array.isArray(granted) &&
+        granted.some((p) => p?.recordType === 'Steps' && p?.accessType === 'read');
+      if (!hasStepsPerm) return null;
 
       const now = new Date();
       const startTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
@@ -368,11 +389,11 @@ export default function HomeScreen({ navigation }) {
         supabase
           .from('workout_sessions')
           .select(
-            '*, workouts(name), workout_session_exercises(id, exercises(name), exercise_sets(weight_kg, reps_completed))'
+            '*, workouts(name), workout_session_exercises(id, exercises(name, muscle_groups), exercise_sets(weight_kg, reps_completed, is_warmup))'
           )
           .eq('user_id', user.id)
           .order('started_at', { ascending: false })
-          .limit(3),
+          .limit(15),
         supabase.from('faqs').select('*').eq('is_active', true).order('order_index', { ascending: true }),
         supabase.from('nutrition_logs').select('calories').eq('user_id', user.id).gte('logged_at', localStart),
         supabase.from('hydration_logs').select('amount_ml').eq('user_id', user.id).gte('logged_at', localStart),
@@ -404,7 +425,14 @@ export default function HomeScreen({ navigation }) {
       const allProgramsData = unwrap(11);
       const healthResult = unwrap(12);
 
-      const allSessions = allSessionsData || [];
+      const detailedRecent = history || [];
+      const rawAllSessions = allSessionsData || [];
+      const allSessions =
+        detailedRecent.length > 0 && rawAllSessions.length >= detailedRecent.length
+          ? [...detailedRecent, ...rawAllSessions.slice(detailedRecent.length)]
+          : rawAllSessions.length > 0
+            ? rawAllSessions
+            : detailedRecent;
       const todaySessions = allSessions.filter(
         (s) => s.started_at && new Date(s.started_at).getTime() >= todayStart.getTime()
       );
@@ -418,9 +446,14 @@ export default function HomeScreen({ navigation }) {
         measurements || []
       );
 
+      const hasEliteAccess = Boolean(
+        profile?.is_premium || profile?.role === 'trainer' || profile?.role === 'admin'
+      );
       const purchasedSet = new Set((purchases || []).map((p) => p.program_id).filter(Boolean));
       const accessiblePrograms = (allProgramsData || [])
-        .filter((p) => !p.is_premium || Number(p.price) === 0 || purchasedSet.has(p.id))
+        .filter(
+          (p) => hasEliteAccess || !p.is_premium || Number(p.price) === 0 || purchasedSet.has(p.id)
+        )
         .slice(0, 2);
 
       setActivePrograms(accessiblePrograms);
@@ -430,10 +463,13 @@ export default function HomeScreen({ navigation }) {
         liveSteps = healthResult.totalSteps;
       }
 
+      const nextTodayIntake = sum(nutrition, 'calories');
+      const nextWaterIntake = sum(hydration, 'amount_ml');
+
       setStats({
         todayCalories: sum(todaySessions, 'calories_burned'),
-        todayIntake: sum(nutrition, 'calories'),
-        waterIntake: sum(hydration, 'amount_ml'),
+        todayIntake: nextTodayIntake,
+        waterIntake: nextWaterIntake,
         waterGoal: nutritionTargets.waterGoalMl,
         calorieGoal: nutritionTargets.calorieGoal,
         goalLabel: nutritionTargets.goalLabel,
@@ -446,9 +482,28 @@ export default function HomeScreen({ navigation }) {
         streak: calculateStreak(allSessions),
       });
 
+      smartSyncContextRef.current = {
+        sessions: allSessions,
+        goal: goalType,
+        goalLabel: nutritionTargets.goalLabel,
+        calorieGoal: nutritionTargets.calorieGoal,
+        waterGoal: nutritionTargets.waterGoalMl,
+      };
+
+      syncSmartNotifications({
+        sessions: allSessions,
+        goal: goalType,
+        goalLabel: nutritionTargets.goalLabel,
+        todayIntake: nextTodayIntake,
+        calorieGoal: nutritionTargets.calorieGoal,
+        waterIntake: nextWaterIntake,
+        waterGoal: nutritionTargets.waterGoalMl,
+        requestPermission: !hasLoadedOnceRef.current,
+      }).catch(() => {});
+
       if (profile) {
         setUserName(profile.first_name || '');
-        setIsPremium(Boolean(profile.is_premium));
+        setIsPremium(hasEliteAccess);
       }
 
       setTrainers(
@@ -464,7 +519,7 @@ export default function HomeScreen({ navigation }) {
         }))
       );
 
-      setRecentActivity(history || []);
+      setRecentActivity(detailedRecent.slice(0, 3));
       setFaqs(faqsData || []);
     } catch {
       // Silent production guard
@@ -477,12 +532,12 @@ export default function HomeScreen({ navigation }) {
     }
   }, []);
 
-  const handleAddCalories = async (amount) => {
-    const calories = parseInt(amount, 10);
-    if (isNaN(calories) || calories <= 0) return;
+  const handleLogMeal = async ({ name, type, calories, protein, carbs, fats }) => {
+    const safeCalories = Math.max(0, Math.round(Number(calories) || 0));
+    if (safeCalories <= 0) return false;
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setStats((prev) => ({ ...prev, todayIntake: prev.todayIntake + calories }));
+    setStats((prev) => ({ ...prev, todayIntake: prev.todayIntake + safeCalories }));
 
     try {
       const user = await getAuthenticatedUser();
@@ -490,18 +545,26 @@ export default function HomeScreen({ navigation }) {
 
       const { error } = await supabase.from('nutrition_logs').insert({
         user_id: user.id,
-        name: 'Quick Log',
-        type: 'Snack',
-        calories,
-        protein: 0,
-        carbs: 0,
-        fats: 0,
+        name: String(name || 'Quick Meal').trim(),
+        type: type || 'Lunch',
+        calories: safeCalories,
+        protein: Math.max(0, Number(protein) || 0),
+        carbs: Math.max(0, Number(carbs) || 0),
+        fats: Math.max(0, Number(fats) || 0),
       });
 
       if (error) throw error;
+      syncSmartNotifications({
+        ...smartSyncContextRef.current,
+        todayIntake: stats.todayIntake + safeCalories,
+        waterIntake: stats.waterIntake,
+        force: true,
+      }).catch(() => {});
+      return true;
     } catch (e) {
-      setStats((prev) => ({ ...prev, todayIntake: Math.max(0, prev.todayIntake - calories) }));
-      console.error(e);
+      setStats((prev) => ({ ...prev, todayIntake: Math.max(0, prev.todayIntake - safeCalories) }));
+      if (__DEV__) console.error(e);
+      return false;
     }
   };
 
@@ -522,9 +585,15 @@ export default function HomeScreen({ navigation }) {
       });
 
       if (error) throw error;
+      syncSmartNotifications({
+        ...smartSyncContextRef.current,
+        todayIntake: stats.todayIntake,
+        waterIntake: stats.waterIntake + ml,
+        force: true,
+      }).catch(() => {});
     } catch (e) {
       setStats((prev) => ({ ...prev, waterIntake: Math.max(0, prev.waterIntake - ml) }));
-      console.error(e);
+      if (__DEV__) console.error(e);
     }
   };
 
@@ -589,11 +658,6 @@ export default function HomeScreen({ navigation }) {
               LOADING DASHBOARD...
             </Text>
           </View>
-          {!isPremium && (
-            <View className="absolute bottom-10 w-full px-6">
-              <AdBanner isPremium={isPremium} />
-            </View>
-          )}
         </View>
       ) : (
         <ScrollView
@@ -720,12 +784,10 @@ export default function HomeScreen({ navigation }) {
                     <Flame color="white" size={20} />
                   </View>
                   <View className="flex-1 pr-2">
-                    <Text className="text-white font-black text-[12px] uppercase tracking-[3px]">ENERGY</Text>
+                    <Text className="text-white font-black text-[13px] uppercase tracking-[3px]">ENERGY</Text>
                     <Text
-                      className="text-[#FF5722] font-black text-[9px] uppercase tracking-wider mt-0.5"
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.75}
+                      className="text-[#FF5722] font-black text-[10px] uppercase tracking-wider mt-0.5"
+                      numberOfLines={2}
                     >
                       {stats.goalLabel}
                     </Text>
@@ -744,7 +806,7 @@ export default function HomeScreen({ navigation }) {
                   <TouchableOpacity activeOpacity={0.85} 
                     onPress={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                      setShowCalorieModal(true);
+                      setShowFoodModal(true);
                     }}
                     className="bg-[#FF5722]/10 p-2.5 rounded-xl border border-[#FF5722]/20"
                   >
@@ -819,7 +881,7 @@ export default function HomeScreen({ navigation }) {
               <View className="items-center flex-1">
                 <View className="flex-row items-center mb-1.5">
                   <Flame color="#FF5722" size={12} fill="#FF5722" />
-                  <Text className="text-gray-400 text-[9px] font-black uppercase ml-1.5 tracking-[2px]">
+                  <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-[2px]">
                     Streak
                   </Text>
                 </View>
@@ -827,7 +889,7 @@ export default function HomeScreen({ navigation }) {
                   <Text className="text-2xl font-black text-gray-900">
                     <AnimatedCounter value={stats.streak} delay={700} />
                   </Text>
-                  <Text className="text-[10px] text-gray-300 font-bold ml-1 uppercase">Days</Text>
+                  <Text className="text-[11px] text-gray-400 font-bold ml-1 uppercase">Days</Text>
                 </View>
               </View>
 
@@ -836,15 +898,15 @@ export default function HomeScreen({ navigation }) {
               <View className="items-center flex-1">
                 <View className="flex-row items-center mb-1.5">
                   <TrendingUp color="#3B82F6" size={12} />
-                  <Text className="text-gray-400 text-[9px] font-black uppercase ml-1.5 tracking-[2px]">
+                  <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-[2px]">
                     Weight
                   </Text>
                 </View>
                 <View className="flex-row items-baseline">
                   <Text className="text-2xl font-black text-gray-900">
-                    <AnimatedCounter value={stats.weight} delay={800} />
+                    <AnimatedCounter value={stats.weight} delay={800} decimals={1} />
                   </Text>
-                  <Text className="text-[10px] text-gray-300 font-bold ml-1 uppercase">kg</Text>
+                  <Text className="text-[11px] text-gray-400 font-bold ml-1 uppercase">kg</Text>
                 </View>
               </View>
 
@@ -853,7 +915,7 @@ export default function HomeScreen({ navigation }) {
               <View className="items-center flex-1">
                 <View className="flex-row items-center mb-1.5">
                   <Zap color="#EAB308" size={12} fill="#EAB308" />
-                  <Text className="text-gray-400 text-[9px] font-black uppercase ml-1.5 tracking-[2px]">
+                  <Text className="text-gray-400 text-[10px] font-black uppercase ml-1.5 tracking-[2px]">
                     Sessions
                   </Text>
                 </View>
@@ -861,7 +923,7 @@ export default function HomeScreen({ navigation }) {
                   <Text className="text-2xl font-black text-gray-900">
                     <AnimatedCounter value={stats.sessionCount} delay={900} />
                   </Text>
-                  <Text className="text-[10px] text-gray-300 font-bold ml-1 uppercase">Total</Text>
+                  <Text className="text-[11px] text-gray-400 font-bold ml-1 uppercase">Total</Text>
                 </View>
               </View>
             </View>
@@ -879,7 +941,7 @@ export default function HomeScreen({ navigation }) {
                     <Text className="text-gray-900 text-2xl font-black tracking-tighter">
                       <AnimatedCounter value={stats.todaySteps} delay={1000} />
                     </Text>
-                    <Text className="text-gray-400 font-black text-[8px] uppercase tracking-[3px] mt-0.5">
+                    <Text className="text-gray-400 font-black text-[10px] uppercase tracking-[2.5px] mt-0.5">
                       Steps Today
                     </Text>
                   </View>
@@ -899,7 +961,7 @@ export default function HomeScreen({ navigation }) {
                     {stats.latestAchievement.name}
                   </Text>
                 </View>
-                <Text className="text-orange-400 font-black text-[7px] uppercase tracking-[2px]">TOP BADGE</Text>
+                <Text className="text-orange-500 font-black text-[10px] uppercase tracking-[1.5px]">TOP BADGE</Text>
               </View>
             </FadeInView>
           )}
@@ -983,7 +1045,7 @@ export default function HomeScreen({ navigation }) {
                   <View className="flex-row items-center mb-2.5">
                     <View className="bg-[#FF5722] px-2.5 py-1 rounded-lg flex-row items-center shadow-lg shadow-orange-500/30">
                       <Star color="white" size={10} fill="white" />
-                      <Text className="text-white font-black text-[9px] ml-1.5">5.0</Text>
+                      <Text className="text-white font-black text-[10px] ml-1.5">5.0</Text>
                     </View>
                     <View className="ml-2.5 bg-blue-500 p-1 rounded-full border border-white/20">
                       <CheckCircle2 color="white" size={8} />
@@ -992,7 +1054,7 @@ export default function HomeScreen({ navigation }) {
                   <Text className="text-white font-black text-xl tracking-tight mb-0.5" numberOfLines={1}>
                     GymGo Team
                   </Text>
-                  <Text className="text-white/70 font-bold text-[9px] uppercase tracking-[2px]" numberOfLines={1}>
+                  <Text className="text-white/75 font-bold text-[10px] uppercase tracking-[2px]" numberOfLines={1}>
                     All Video Courses & Plans
                   </Text>
                 </View>
@@ -1007,7 +1069,7 @@ export default function HomeScreen({ navigation }) {
                 }
               >
                 <View className="bg-[#FF5722]/15 self-start px-3 py-1.5 rounded-xl border border-[#FF5722]/30">
-                  <Text className="text-[#FF5722] font-black text-[9px] uppercase tracking-widest">
+                  <Text className="text-[#FF5722] font-black text-[10px] uppercase tracking-widest">
                     Join Our Team
                   </Text>
                 </View>
@@ -1088,7 +1150,7 @@ export default function HomeScreen({ navigation }) {
           {/* FAQ */}
           <FadeInView delay={750} trigger={refreshing} ready={!loading} className="px-6 mb-8">
             <View className="mb-6">
-              <Text className="text-gray-400 font-black text-[9px] uppercase tracking-[5px] mb-1">
+              <Text className="text-gray-400 font-black text-[10px] uppercase tracking-[4px] mb-1">
                 Quick answers
               </Text>
               <View className="flex-row justify-between items-center">
@@ -1126,14 +1188,14 @@ export default function HomeScreen({ navigation }) {
                       style={{ backgroundColor: 'rgba(255,255,255,0.2)' }}
                       className="self-start px-3 py-1 rounded-full mb-3"
                     >
-                      <Text className="text-white font-black text-[9px] uppercase tracking-widest">
+                      <Text className="text-white font-black text-[10px] uppercase tracking-widest">
                         7 Days Free Trial
                       </Text>
                     </View>
                     <Text className="text-white font-black text-2xl tracking-tighter leading-[28px]">
                       Unlock Premium
                     </Text>
-                    <Text className="text-white/70 font-bold text-[9px] mt-2 uppercase tracking-wider">
+                    <Text className="text-white/80 font-bold text-[10px] mt-2 uppercase tracking-wider">
                       Smart AI • Analytics • Ad-Free
                     </Text>
                   </View>
@@ -1154,110 +1216,21 @@ export default function HomeScreen({ navigation }) {
         </ScrollView>
       )}
 
-      {/* QUICK CALORIE LOG MODAL */}
-      <Modal
-        visible={showCalorieModal}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setShowCalorieModal(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          className="flex-1 bg-black/60 justify-center px-6"
-        >
-          <View className="bg-white rounded-[40px] p-8 shadow-2xl">
-            <View className="flex-row items-center justify-between mb-8">
-              <View>
-                <Text className="text-gray-900 text-2xl font-black tracking-tight">Add Fuel</Text>
-                <Text className="text-gray-400 text-[10px] font-black uppercase tracking-widest mt-1">
-                  Manual Calorie Entry
-                </Text>
-              </View>
-              <TouchableOpacity activeOpacity={0.85} 
-                onPress={() => setShowCalorieModal(false)}
-                className="bg-gray-100 p-2.5 rounded-full"
-              >
-                <X color="#111" size={20} />
-              </TouchableOpacity>
-            </View>
-
-            <View className="flex-row space-x-3 mb-8">
-              <TextInput
-                className="flex-1 bg-gray-50 border border-gray-100 rounded-[24px] px-6 py-5 text-gray-900 font-bold text-lg"
-                placeholder="0 kcal"
-                placeholderTextColor="#CBD5E0"
-                keyboardType="numeric"
-                autoFocus
-                value={manualCalories}
-                onChangeText={setManualCalories}
-              />
-            </View>
-
-            <TouchableOpacity activeOpacity={0.85}
-              onPress={() => {
-                handleAddCalories(manualCalories);
-                setManualCalories('');
-                setShowCalorieModal(false);
-              }}
-              className={`py-5 rounded-[28px] items-center ${
-                manualCalories ? 'bg-orange-500 shadow-xl shadow-orange-500/30' : 'bg-gray-200'
-              }`}
-              disabled={!manualCalories}
-            >
-              <Text className="text-white font-black uppercase tracking-widest">Save Log</Text>
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* FULL FOOD & SMART CALORIE LOG MODAL */}
+      <FoodLogModal
+        visible={showFoodModal}
+        onClose={() => setShowFoodModal(false)}
+        onLogMeal={handleLogMeal}
+      />
 
       {/* QUICK HYDRATION MODAL */}
-      <Modal
+      <HydrationModal
         visible={showWaterModal}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setShowWaterModal(false)}
-      >
-        <View className="flex-1 bg-black/60 justify-center px-6">
-          <View className="bg-white rounded-[40px] p-8 shadow-2xl">
-            <View className="flex-row items-center justify-between mb-8">
-              <View>
-                <Text className="text-gray-900 text-2xl font-black tracking-tight">Hydration</Text>
-                <Text className="text-gray-400 text-[10px] font-black uppercase tracking-widest mt-1">
-                  Quick Water Intake
-                </Text>
-              </View>
-              <TouchableOpacity activeOpacity={0.85} 
-                onPress={() => setShowWaterModal(false)}
-                className="bg-gray-100 p-2.5 rounded-full"
-              >
-                <X color="#111" size={20} />
-              </TouchableOpacity>
-            </View>
-
-            <View className="flex-row space-x-3 mb-8">
-              {[250, 500].map((amt) => (
-                <TouchableOpacity activeOpacity={0.85}
-                  key={amt}
-                  onPress={() => {
-                    handleAddWater(amt);
-                    setShowWaterModal(false);
-                  }}
-                  className="flex-1 bg-blue-50/50 py-6 rounded-[28px] items-center border border-blue-100"
-                >
-                  <Droplet color="#3B82F6" size={24} fill="#3B82F6" className="mb-2" />
-                  <Text className="text-blue-500 font-black text-xs uppercase">+{amt}ml</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <View className="items-center">
-              <Text className="text-gray-300 font-bold text-[9px] uppercase tracking-widest">
-                Goal: {stats.waterGoal}ml / Day
-              </Text>
-            </View>
-          </View>
-        </View>
-      </Modal>
+        onClose={() => setShowWaterModal(false)}
+        onAddWater={handleAddWater}
+        waterIntake={stats.waterIntake}
+        waterGoal={stats.waterGoal}
+      />
 
       {/* SHARED SOUNDTRACK MODAL */}
       <SoundtrackModal visible={showMusicModal} onClose={() => setShowMusicModal(false)} />

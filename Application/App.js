@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useCallback, Component } from 'react';
-import { NavigationContainer } from '@react-navigation/native';
+import React, { useState, useEffect, useCallback, useRef, Component } from 'react';
+import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { View, Text, Platform, TouchableOpacity, ActivityIndicator, Image } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as NavigationBar from 'expo-navigation-bar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createStackNavigator, TransitionPresets } from '@react-navigation/stack';
 import { ShieldAlert, RefreshCw } from 'lucide-react-native';
 import MainTabs from './navigation/MainTabs';
@@ -19,8 +20,10 @@ import PremiumScreen from './screens/PremiumScreen';
 
 import { supabase } from './supabaseClient';
 import { initBilling } from './services/billingService';
+import { registerSmartNotificationResponseListener } from './services/smartNotifications';
 
 const Stack = createStackNavigator();
+const navigationRef = createNavigationContainerRef();
 
 class ErrorBoundary extends Component {
   state = { hasError: false };
@@ -28,7 +31,7 @@ class ErrorBoundary extends Component {
     return { hasError: true };
   }
   componentDidCatch(error, info) {
-    console.error('Global Error:', error, info);
+    if (__DEV__) console.error('Global Error:', error, info);
   }
   render() {
     if (this.state.hasError) {
@@ -94,6 +97,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function App() {
   const [appIsReady, setAppIsReady] = useState(false);
+  const pendingTabRef = useRef(null);
   // Single atomic auth state - prevents onboarding flash and auth lock deadlocks
   const [authState, setAuthState] = useState({
     session: null,
@@ -102,17 +106,33 @@ export default function App() {
   });
 
   const resolveProfile = useCallback(async (currentSession) => {
-    if (!currentSession?.user?.id) return false;
+    const uid = currentSession?.user?.id;
+    if (!uid) return false;
+    const cacheKey = `gymgo_setup_complete_${uid}`;
+
+    try {
+      const cached = await AsyncStorage.getItem(cacheKey);
+      if (cached === '1') {
+        return true;
+      }
+    } catch {
+      // Non-fatal
+    }
+
     try {
       const result = await Promise.race([
         supabase
           .from('profiles')
           .select('is_verified')
-          .eq('id', currentSession.user.id)
+          .eq('id', uid)
           .maybeSingle(),
-        new Promise((resolve) => setTimeout(() => resolve({ data: null }), 3000)),
+        new Promise((resolve) => setTimeout(() => resolve({ data: null }), 6000)),
       ]);
-      return Boolean(result?.data?.is_verified);
+      const verified = Boolean(result?.data?.is_verified);
+      if (verified) {
+        AsyncStorage.setItem(cacheKey, '1').catch(() => {});
+      }
+      return verified;
     } catch {
       return false;
     }
@@ -124,45 +144,13 @@ export default function App() {
       if (mounted) {
         setAppIsReady(true);
       }
-    }, 4000);
+    }, 10000);
 
-    async function prepare() {
-      try {
-        if (Platform.OS === 'android') {
-          NavigationBar.setButtonStyleAsync('dark').catch(() => {});
-        }
-
-        const sessionResult = await Promise.race([
-          supabase.auth.getSession(),
-          new Promise((resolve) => setTimeout(() => resolve({ data: { session: null } }), 2500)),
-        ]);
-        const currentSession = sessionResult?.data?.session || null;
-
-        let setupComplete = false;
-        if (currentSession?.user?.id) {
-          initBilling(currentSession.user.id).catch(() => {});
-          setupComplete = await resolveProfile(currentSession);
-        }
-
-        if (mounted) {
-          setAuthState({ session: currentSession, setupComplete, resolving: false });
-        }
-      } catch (e) {
-        console.warn('Startup prepare error:', e);
-      } finally {
-        clearTimeout(safetyTimer);
-        if (mounted) {
-          setAppIsReady(true);
-        }
-      }
-    }
-
-    prepare();
-
+    // Subscribe FIRST so INITIAL_SESSION / TOKEN_REFRESHED events are never missed during cold start.
     // IMPORTANT: Never await supabase.from() inside onAuthStateChange callback (causes auth lock deadlock in supabase-js v2)
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, newSession) => {
+    } = supabase.auth.onAuthStateChange((event, newSession) => {
       if (!mounted) return;
       if (newSession?.user?.id) {
         setAuthState((prev) => {
@@ -173,10 +161,49 @@ export default function App() {
             resolving: sameUser ? prev.resolving : true,
           };
         });
-      } else {
+      } else if (event === 'SIGNED_OUT') {
         setAuthState({ session: null, setupComplete: false, resolving: false });
       }
     });
+
+    async function prepare() {
+      try {
+        if (Platform.OS === 'android') {
+          NavigationBar.setButtonStyleAsync('dark').catch(() => {});
+        }
+
+        const sessionResult = await supabase.auth.getSession();
+        const currentSession = sessionResult?.data?.session || null;
+
+        let setupComplete = false;
+        if (currentSession?.user?.id) {
+          initBilling(currentSession.user.id).catch(() => {});
+          setupComplete = await resolveProfile(currentSession);
+        }
+
+        if (mounted) {
+          setAuthState((prev) => {
+            if (currentSession?.user?.id) {
+              return { session: currentSession, setupComplete, resolving: false };
+            }
+            // Never clobber an active session that arrived via onAuthStateChange
+            if (prev.session?.user?.id) {
+              return prev;
+            }
+            return { session: null, setupComplete: false, resolving: false };
+          });
+        }
+      } catch (e) {
+        if (__DEV__) console.warn('Startup prepare error:', e);
+      } finally {
+        clearTimeout(safetyTimer);
+        if (mounted) {
+          setAppIsReady(true);
+        }
+      }
+    }
+
+    prepare();
 
     return () => {
       mounted = false;
@@ -212,6 +239,35 @@ export default function App() {
     }
   }, [appIsReady]);
 
+  const navigateToSmartTab = useCallback((tabName) => {
+    if (!tabName) return;
+    if (navigationRef.isReady()) {
+      try {
+        navigationRef.navigate('MainTabs', { screen: tabName });
+        pendingTabRef.current = null;
+        return;
+      } catch {
+        // Defer until Stack with MainTabs is mounted
+      }
+    }
+    pendingTabRef.current = tabName;
+  }, []);
+
+  useEffect(() => {
+    return registerSmartNotificationResponseListener(navigateToSmartTab);
+  }, [navigateToSmartTab]);
+
+  useEffect(() => {
+    if (appIsReady && authState.session && authState.setupComplete && !authState.resolving && pendingTabRef.current) {
+      const targetTab = pendingTabRef.current;
+      const timer = setTimeout(() => {
+        navigateToSmartTab(targetTab);
+      }, 250);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [appIsReady, authState.session, authState.setupComplete, authState.resolving, navigateToSmartTab]);
+
   const onLayoutRootView = useCallback(async () => {
     if (appIsReady) {
       await SplashScreen.hideAsync().catch(() => {});
@@ -226,8 +282,15 @@ export default function App() {
     <ErrorBoundary>
       <GestureHandlerRootView style={{ flex: 1 }} onLayout={onLayoutRootView}>
         <SafeAreaProvider>
-          <StatusBar style="dark" />
-          <NavigationContainer>
+          <StatusBar style="dark" backgroundColor="#FFFFFF" translucent />
+          <NavigationContainer
+            ref={navigationRef}
+            onReady={() => {
+              if (pendingTabRef.current && authState.session && authState.setupComplete) {
+                navigateToSmartTab(pendingTabRef.current);
+              }
+            }}
+          >
             {!session ? (
               <AuthScreen />
             ) : resolving ? (

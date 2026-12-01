@@ -30,12 +30,15 @@ function getNotificationsModule() {
       NotificationsMod = mod;
       if (!handlerConfigured && typeof mod.setNotificationHandler === 'function') {
         mod.setNotificationHandler({
-          handleNotification: async () => ({
-            shouldShowBanner: false,
-            shouldShowList: false,
-            shouldPlaySound: false,
-            shouldSetBadge: false,
-          }),
+          handleNotification: async (notification) => {
+            const isRestTimer = notification?.request?.content?.data?.category === 'rest_timer';
+            return {
+              shouldShowBanner: !isRestTimer,
+              shouldShowList: !isRestTimer,
+              shouldPlaySound: !isRestTimer,
+              shouldSetBadge: false,
+            };
+          },
         });
         handlerConfigured = true;
       }
@@ -92,6 +95,7 @@ export async function scheduleRestTimerNotification(seconds, label = 'Smart Rest
         sound: true,
         color: '#FF5722',
         vibrate: [0, 250, 120, 250],
+        data: { category: 'rest_timer' },
       },
       trigger:
         Platform.OS === 'android'
@@ -115,9 +119,9 @@ export async function cancelRestTimerNotification() {
       const idToCancel = scheduledId;
       scheduledId = null;
       await Notifications.cancelScheduledNotificationAsync(idToCancel);
-    }
-    if (typeof Notifications.dismissAllNotificationsAsync === 'function') {
-      await Notifications.dismissAllNotificationsAsync();
+      if (typeof Notifications.dismissNotificationAsync === 'function') {
+        await Notifications.dismissNotificationAsync(idToCancel).catch(() => {});
+      }
     }
   } catch {
     scheduledId = null;

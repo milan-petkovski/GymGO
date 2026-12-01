@@ -14,6 +14,22 @@ const ACTIVE_SUBSCRIPTION_EVENTS = new Set([
 
 const EXPIRED_SUBSCRIPTION_EVENTS = new Set(['EXPIRATION', 'REFUND']);
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function resolveTargetUserUuid(event: Record<string, unknown> | undefined): string | null {
+  const candidates: string[] = [];
+  if (typeof event?.app_user_id === 'string') candidates.push(event.app_user_id.trim());
+  if (typeof event?.original_app_user_id === 'string') {
+    candidates.push(event.original_app_user_id.trim());
+  }
+  if (Array.isArray(event?.aliases)) {
+    for (const alias of event.aliases) {
+      if (typeof alias === 'string') candidates.push(alias.trim());
+    }
+  }
+  return candidates.find((id) => UUID_REGEX.test(id)) ?? null;
+}
+
 function timingSafeEqualString(a: string, b: string): boolean {
   const enc = new TextEncoder();
   const aBytes = enc.encode(a);
@@ -57,12 +73,20 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const event = body?.event;
     const eventType = String(event?.type ?? '').toUpperCase();
-    const appUserId = String(event?.app_user_id ?? '').trim();
+    const rawAppUserId = String(event?.app_user_id ?? '').trim();
     const productId = String(event?.product_id ?? '').trim();
     const price = Number(event?.price ?? 0) || 0;
 
-    if (!appUserId || !eventType) {
+    if (!rawAppUserId || !eventType) {
       return new Response(JSON.stringify({ received: true, skipped: 'missing_user_or_type' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const appUserId = resolveTargetUserUuid(event);
+    if (!appUserId) {
+      return new Response(JSON.stringify({ received: true, skipped: 'non_uuid_app_user_id' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -75,6 +99,12 @@ Deno.serve(async (req: Request) => {
     // Handle one-time course unlocks (product_id convention: gymgo_program_<uuid>)
     if (eventType === 'NON_RENEWING_PURCHASE' && productId.startsWith('gymgo_program_')) {
       const rawUuid = productId.replace(/^gymgo_program_/, '').replace(/_/g, '-');
+      if (!UUID_REGEX.test(rawUuid)) {
+        return new Response(JSON.stringify({ received: true, skipped: 'invalid_program_uuid' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
       const { data: existingPurchase } = await supabaseAdmin
         .from('user_purchases')
         .select('id')

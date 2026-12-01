@@ -119,44 +119,71 @@ export default function AccountSetupScreen({ onComplete }) {
       );
       pulseLoop.start();
 
-      Animated.timing(processingProgress, {
+      const progAnim = Animated.timing(processingProgress, {
         toValue: 1,
         duration: 2400,
         easing: Easing.linear,
         useNativeDriver: false,
-      }).start(() => setStep(6));
+      });
+      progAnim.start(({ finished }) => {
+        if (finished) setStep(6);
+      });
+
+      return () => {
+        pulseLoop.stop();
+        progAnim.stop();
+      };
     }
 
-    return () => {
-      if (pulseLoop) pulseLoop.stop();
-    };
+    return undefined;
   }, [step]);
 
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [alert, setAlert] = useState({ visible: false, message: '', type: 'error' });
   const alertAnim = useRef(new Animated.Value(-150)).current;
+  const alertTimeoutRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current);
+    };
+  }, []);
+
+  const formatLocalDateISO = (dateObj) => {
+    if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) return null;
+    const yyyy = dateObj.getFullYear();
+    const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+    const dd = String(dateObj.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  };
 
   const showAlert = (message, type = 'error') => {
+    if (alertTimeoutRef.current) clearTimeout(alertTimeoutRef.current);
     setAlert({ visible: true, message, type });
     Animated.spring(alertAnim, {
       toValue: insets.top > 0 ? insets.top : 20,
       useNativeDriver: true,
     }).start();
-    setTimeout(() => {
+    alertTimeoutRef.current = setTimeout(() => {
       Animated.timing(alertAnim, {
         toValue: -150,
         duration: 400,
         useNativeDriver: true,
-      }).start(() => setAlert((prev) => ({ ...prev, visible: false })));
+      }).start(({ finished }) => {
+        if (finished) setAlert((prev) => ({ ...prev, visible: false }));
+      });
     }, 4500);
   };
 
   const isStepComplete = () => {
     if (step === 1) return Boolean(store.dateOfBirth && store.gender);
     if (step === 2) {
-      const h = parseFloat(store.height);
-      const w = parseFloat(store.weight);
-      return h > 50 && w > 25;
+      const h = parseFloat(String(store.height || '').replace(',', '.'));
+      const w = parseFloat(String(store.weight || '').replace(',', '.'));
+      if (!Number.isFinite(h) || !Number.isFinite(w)) return false;
+      const hCm = unit === 'metric' ? h : h * 2.54;
+      const wKg = unit === 'metric' ? w : w * 0.453592;
+      return hCm >= 100 && hCm <= 250 && wKg >= 25 && wKg <= 350;
     }
     if (step === 3) return Boolean(store.activityLevel);
     if (step === 4) return Boolean(store.goal);
@@ -185,10 +212,7 @@ export default function AccountSetupScreen({ onComplete }) {
       }
 
       const sdkStatus = await getSdkStatus();
-      if (
-        sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE &&
-        sdkStatus !== SdkAvailabilityStatus.SDK_INSTALLED
-      ) {
+      if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE) {
         setHealthConnectAvailable(false);
         return;
       }
@@ -199,11 +223,15 @@ export default function AccountSetupScreen({ onComplete }) {
         return;
       }
 
-      await requestPermission([
+      const granted = await requestPermission([
         { accessType: 'read', recordType: 'Steps' },
         { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
         { accessType: 'read', recordType: 'Distance' },
       ]);
+      if (!Array.isArray(granted) || granted.length === 0) {
+        showAlert('Health Connect permissions were not granted.', 'error');
+        return;
+      }
 
       const startTime = new Date();
       startTime.setHours(0, 0, 0, 0);
@@ -216,11 +244,15 @@ export default function AccountSetupScreen({ onComplete }) {
         endTime: endTime.toISOString(),
       };
 
-      const [stepsResult, caloriesResult, distanceResult] = await Promise.all([
+      const [stepsRes, caloriesRes, distanceRes] = await Promise.allSettled([
         aggregateRecord({ recordType: 'Steps', timeRangeFilter }),
         aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter }),
         aggregateRecord({ recordType: 'Distance', timeRangeFilter }),
       ]);
+
+      const stepsResult = stepsRes.status === 'fulfilled' ? stepsRes.value : {};
+      const caloriesResult = caloriesRes.status === 'fulfilled' ? caloriesRes.value : {};
+      const distanceResult = distanceRes.status === 'fulfilled' ? distanceRes.value : {};
 
       const dailySteps = stepsResult?.COUNT_TOTAL || 0;
       const dailyCalories = Math.round(caloriesResult?.ACTIVE_CALORIES_TOTAL?.inKilocalories || 0);
@@ -273,21 +305,30 @@ export default function AccountSetupScreen({ onComplete }) {
       if (!user) throw new Error('Authentication required');
 
       const dob = store.dateOfBirth ? new Date(store.dateOfBirth) : null;
-      const dateString = dob ? dob.toISOString().split('T')[0] : null;
+      const dateString = dob ? formatLocalDateISO(dob) : null;
+      const todayString = formatLocalDateISO(new Date());
 
       const metaFirst = user.user_metadata?.first_name || '';
       const metaLast = user.user_metadata?.last_name || '';
       const cleanFirstName = (store.firstName || metaFirst || 'Athlete').trim().substring(0, 50);
       const cleanLastName = (store.lastName || metaLast || '').trim().substring(0, 50);
 
-      const rawHeight = parseFloat(store.height) || 175;
-      const rawWeight = parseFloat(store.weight) || 75;
+      const rawHeight = parseFloat(String(store.height || '').replace(',', '.')) || 175;
+      const rawWeight = parseFloat(String(store.weight || '').replace(',', '.')) || 75;
 
-      const height_cm = unit === 'metric' ? Math.round(rawHeight) : Math.round(rawHeight * 2.54);
-      const weight_kg =
-        unit === 'metric'
-          ? Number(rawWeight.toFixed(1))
-          : Number((rawWeight * 0.453592).toFixed(1));
+      const height_cm = Math.max(
+        100,
+        Math.min(250, unit === 'metric' ? Math.round(rawHeight) : Math.round(rawHeight * 2.54))
+      );
+      const weight_kg = Math.max(
+        25,
+        Math.min(
+          350,
+          unit === 'metric'
+            ? Number(rawWeight.toFixed(1))
+            : Number((rawWeight * 0.453592).toFixed(1))
+        )
+      );
 
       const { error } = await supabase.from('profiles').upsert({
         id: user.id,
@@ -315,14 +356,14 @@ export default function AccountSetupScreen({ onComplete }) {
               user_id: user.id,
               type: store.goal || 'muscle_gain',
               title: 'Primary Training Goal',
-              start_date: new Date().toISOString().split('T')[0],
+              start_date: todayString,
               is_active: true,
             })
           ),
         supabase.from('body_measurements').insert({
           user_id: user.id,
           weight_kg,
-          measured_at: new Date().toISOString().split('T')[0],
+          measured_at: todayString,
           notes: 'Initial baseline measurement',
         }),
       ]);

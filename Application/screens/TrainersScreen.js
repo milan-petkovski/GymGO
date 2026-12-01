@@ -8,13 +8,14 @@ import {
   Animated,
   TextInput,
   Easing,
+  PanResponder,
   ActivityIndicator,
   Modal,
   RefreshControl,
   Linking,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
 import {
   Search,
@@ -40,33 +41,88 @@ const COACH_EMAIL = 'contact@milanwebportal.com';
 const GYMGO_TEAM_IMG = require('../assets/gymgo-team.jpg');
 
 export default function TrainersScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
   const [searchQuery, setSearchQuery] = useState('');
   const [trainers, setTrainers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isPremium, setIsPremium] = useState(false);
   const [showFilterModal, setShowFilterModal] = useState(false);
+  const [filterRendered, setFilterRendered] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showMusicModal, setShowMusicModal] = useState(false);
-  const filterSlideAnim = useRef(new Animated.Value(600)).current;
+  const filterProgress = useRef(new Animated.Value(0)).current;
+  const filterDragY = useRef(new Animated.Value(0)).current;
   const [refreshKey, setRefreshKey] = useState(0);
   const isFetchingRef = useRef(false);
   const isFocusedRef = useRef(false);
   const hasLoadedOnceRef = useRef(false);
   const lastFetchAtRef = useRef(0);
 
+  const filterPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_evt, gesture) =>
+        gesture.dy > 6 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onPanResponderMove: (_evt, gesture) => {
+        if (gesture.dy > 0) filterDragY.setValue(gesture.dy);
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        if (gesture.dy > 90 || gesture.vy > 0.7) {
+          Animated.timing(filterDragY, {
+            toValue: 460,
+            duration: 180,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: true,
+          }).start(() => setShowFilterModal(false));
+        } else {
+          Animated.spring(filterDragY, {
+            toValue: 0,
+            tension: 120,
+            friction: 14,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(filterDragY, {
+          toValue: 0,
+          tension: 120,
+          friction: 14,
+          useNativeDriver: true,
+        }).start();
+      },
+    })
+  ).current;
+
   useEffect(() => {
     if (showFilterModal) {
-      filterSlideAnim.setValue(600);
-      Animated.timing(filterSlideAnim, {
-        toValue: 0,
-        duration: 360,
+      setFilterRendered(true);
+      filterDragY.setValue(0);
+      filterProgress.stopAnimation();
+      filterProgress.setValue(0);
+      Animated.timing(filterProgress, {
+        toValue: 1,
+        duration: 260,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    } else if (filterRendered) {
+      filterProgress.stopAnimation();
+      Animated.timing(filterProgress, {
+        toValue: 0,
+        duration: 190,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) {
+          filterDragY.setValue(0);
+          setFilterRendered(false);
+        }
+      });
     }
-  }, [showFilterModal, filterSlideAnim]);
+  }, [showFilterModal, filterRendered, filterProgress, filterDragY]);
 
   const fetchTrainers = async () => {
     try {
@@ -157,7 +213,7 @@ export default function TrainersScreen({ navigation }) {
         ...mappedTrainers,
       ]);
     } catch (e) {
-      console.error('Error loading trainers:', e);
+      if (__DEV__) console.error('Error loading trainers:', e);
     } finally {
       const shouldBump = !hasLoadedOnceRef.current;
       setLoading(false);
@@ -254,11 +310,6 @@ export default function TrainersScreen({ navigation }) {
           <Text className="text-gray-400 font-bold mt-4 uppercase text-[10px] tracking-[3px]">
             Loading Trainers & Courses...
           </Text>
-          {!isPremium && (
-            <View className="absolute bottom-10 w-full px-6">
-              <AdBanner isPremium={isPremium} />
-            </View>
-          )}
         </View>
       ) : (
         <ScrollView
@@ -434,78 +485,113 @@ export default function TrainersScreen({ navigation }) {
         </ScrollView>
       )}
 
-      <Modal
-        visible={showFilterModal}
-        animationType="fade"
-        transparent
-        onRequestClose={() => setShowFilterModal(false)}
-      >
-        <View className="flex-1 bg-black/60 justify-end">
-          <TouchableOpacity
-            activeOpacity={1}
-            className="absolute inset-0"
-            onPress={() => setShowFilterModal(false)}
-          />
-          <Animated.View
-            style={{ transform: [{ translateY: filterSlideAnim }] }}
-            className="bg-white rounded-t-[40px] p-8 pb-10 shadow-2xl"
-          >
-            <View className="flex-row justify-between items-center mb-6">
-              <View>
-                <Text className="text-2xl font-black text-gray-900">Filter Specialties</Text>
-                <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mt-1">
-                  Select Training Discipline
-                </Text>
-              </View>
-              <TouchableOpacity activeOpacity={0.85}
+      {filterRendered && (
+        <Modal
+          visible={filterRendered}
+          animationType="none"
+          transparent
+          statusBarTranslucent
+          navigationBarTranslucent
+          onRequestClose={() => setShowFilterModal(false)}
+        >
+          <View className="flex-1 justify-end">
+            <Animated.View
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: 'rgba(0,0,0,0.55)',
+                opacity: filterProgress,
+              }}
+            >
+              <TouchableOpacity
+                activeOpacity={1}
+                className="flex-1"
                 onPress={() => setShowFilterModal(false)}
-                className="bg-gray-100 p-2.5 rounded-full"
-              >
-                <X color="#6B7280" size={20} />
-              </TouchableOpacity>
-            </View>
+              />
+            </Animated.View>
+            <Animated.View
+              style={{
+                transform: [
+                  {
+                    translateY: Animated.add(
+                      filterProgress.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [440, 0],
+                      }),
+                      filterDragY
+                    ),
+                  },
+                ],
+                paddingBottom: Math.max(insets.bottom, 12) + 14,
+              }}
+              className="bg-white rounded-t-[40px] pt-3.5 px-7 shadow-2xl"
+            >
+              <View {...filterPanResponder.panHandlers}>
+                <View className="w-10 h-1 bg-gray-200 rounded-full self-center mb-4" />
+                <View className="flex-row justify-between items-center mb-6">
+                  <View>
+                    <Text className="text-2xl font-black text-gray-900">Filter Specialties</Text>
+                    <Text className="text-gray-400 font-bold text-[10px] uppercase tracking-widest mt-1">
+                      Select Training Discipline
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => setShowFilterModal(false)}
+                    className="bg-gray-100 p-2.5 rounded-full"
+                  >
+                    <X color="#6B7280" size={20} />
+                  </TouchableOpacity>
+                </View>
+              </View>
 
-            <View className="flex-row flex-wrap">
-              {dynamicCategories.map((cat) => (
-                <TouchableOpacity activeOpacity={0.85} 
-                  key={cat}
-                  onPress={() => {
-                    Haptics.selectionAsync().catch(() => {});
-                    setSelectedCategory(cat);
-                    setShowFilterModal(false);
-                  }}
-                  className={`px-4 py-2.5 rounded-2xl mr-2 mb-3 border ${
-                    selectedCategory === cat
-                      ? 'bg-gray-900 border-gray-900'
-                      : 'bg-gray-50 border-gray-100'
-                  }`}
-                >
-                  <Text
-                    className={`font-black text-xs uppercase tracking-widest ${
-                      selectedCategory === cat ? 'text-white' : 'text-gray-500'
+              <View className="flex-row flex-wrap">
+                {dynamicCategories.map((cat) => (
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    key={cat}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      setSelectedCategory(cat);
+                      setShowFilterModal(false);
+                    }}
+                    className={`px-4 py-2.5 rounded-2xl mr-2 mb-3 border ${
+                      selectedCategory === cat
+                        ? 'bg-gray-900 border-gray-900'
+                        : 'bg-gray-50 border-gray-100'
                     }`}
                   >
-                    {cat}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+                    <Text
+                      className={`font-black text-xs uppercase tracking-widest ${
+                        selectedCategory === cat ? 'text-white' : 'text-gray-500'
+                      }`}
+                    >
+                      {cat}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
 
-            <TouchableOpacity activeOpacity={0.85}
-              onPress={() => {
-                Haptics.selectionAsync().catch(() => {});
-                setSelectedCategory('All');
-                setShowFilterModal(false);
-              }}
-              className="mt-6 py-4 rounded-2xl bg-orange-50 items-center border border-orange-100"
-            >
-              <Text className="text-[#FF5722] font-black uppercase tracking-[2px] text-xs">
-                Reset Filter
-              </Text>
-            </TouchableOpacity>
-          </Animated.View>
-        </View>
-      </Modal>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setSelectedCategory('All');
+                  setShowFilterModal(false);
+                }}
+                className="mt-4 py-4 rounded-2xl bg-orange-50 items-center border border-orange-100"
+              >
+                <Text className="text-[#FF5722] font-black uppercase tracking-[2px] text-xs">
+                  Reset Filter
+                </Text>
+              </TouchableOpacity>
+            </Animated.View>
+          </View>
+        </Modal>
+      )}
 
       <SoundtrackModal visible={showMusicModal} onClose={() => setShowMusicModal(false)} />
     </SafeAreaView>

@@ -1,7 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import { Animated, Easing } from 'react-native';
 
-export default function FadeInView({ delay = 0, children, style, trigger, ready = true, ...props }) {
+export default function FadeInView({ delay = 0, children, style, ready = true, ...props }) {
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(6)).current;
   const scale = useRef(new Animated.Value(0.99)).current;
@@ -48,12 +48,18 @@ export default function FadeInView({ delay = 0, children, style, trigger, ready 
     ]);
 
     hasAnimated.current = true;
-    anim.start();
+    anim.start(({ finished }) => {
+      if (!finished) {
+        opacity.setValue(1);
+        translateY.setValue(0);
+        scale.setValue(1);
+      }
+    });
 
     return () => {
       anim.stop();
     };
-  }, [ready, trigger, effectiveDelay, opacity, translateY, scale]);
+  }, [ready, effectiveDelay, opacity, translateY, scale]);
 
   return (
     <Animated.View {...props} style={[{ opacity, transform: [{ translateY }, { scale }] }, style]}>

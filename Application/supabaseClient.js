@@ -56,9 +56,14 @@ const ExpoSecureStoreAdapter = {
       return;
     }
     try {
-      await clearSecureStoreChunks(key);
+      const prevCountRaw = await SecureStore.getItemAsync(`${key}__chunks`);
+      const prevCount = prevCountRaw ? parseInt(prevCountRaw, 10) : 0;
+
       if (strValue.length <= SECURE_STORE_CHUNK_SIZE) {
         await SecureStore.setItemAsync(key, strValue);
+        if (prevCount > 0) {
+          await clearSecureStoreChunks(key);
+        }
         return;
       }
 
@@ -71,7 +76,15 @@ const ExpoSecureStoreAdapter = {
         chunks.map((chunk, idx) => SecureStore.setItemAsync(`${key}__chunk_${idx}`, chunk))
       );
       await SecureStore.setItemAsync(`${key}__chunks`, String(chunks.length));
-      await SecureStore.deleteItemAsync(key);
+      await SecureStore.deleteItemAsync(key).catch(() => {});
+
+      if (Number.isFinite(prevCount) && prevCount > chunks.length) {
+        const staleDeletions = [];
+        for (let i = chunks.length; i < prevCount; i += 1) {
+          staleDeletions.push(SecureStore.deleteItemAsync(`${key}__chunk_${i}`).catch(() => {}));
+        }
+        await Promise.all(staleDeletions);
+      }
     } catch (err) {
       await AsyncStorage.setItem(key, strValue);
     }

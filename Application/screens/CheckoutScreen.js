@@ -34,7 +34,6 @@ import {
   redeemPromoCode,
   restoreUserPurchases,
 } from '../services/billingService';
-import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 
 export default function CheckoutScreen({ navigation, route }) {
@@ -172,6 +171,8 @@ export default function CheckoutScreen({ navigation, route }) {
       <Modal
         visible={feedbackModal.visible}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
         onRequestClose={() => setFeedbackModal((prev) => ({ ...prev, visible: false }))}
       >
@@ -423,12 +424,6 @@ export default function CheckoutScreen({ navigation, route }) {
               </View>
             </View>
           </FadeInView>
-
-          {!isPremium && (
-            <View className="px-6 mt-3">
-              <AdBanner isPremium={isPremium} />
-            </View>
-          )}
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>

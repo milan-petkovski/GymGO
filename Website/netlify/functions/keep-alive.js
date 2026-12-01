@@ -28,14 +28,13 @@ export default async () => {
       throw new Error(`Supabase keep-alive returned HTTP ${res.status}`);
     }
 
-    console.log('Supabase ping successful');
     return new Response(JSON.stringify({ message: 'Keep-alive success' }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    console.error('Supabase ping error:', err.message);
-    return new Response(JSON.stringify({ error: err.message }), {
+    console.error('Supabase ping error:', err?.message || 'unknown_error');
+    return new Response(JSON.stringify({ error: 'Keep-alive check failed' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json' },
     });

@@ -12,7 +12,7 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   X,
   Plus,
@@ -66,6 +66,7 @@ import {
   loadActiveWorkoutDraft,
   clearActiveWorkoutDraft,
 } from '../services/activeWorkoutStorage';
+import { syncSmartNotifications } from '../services/smartNotifications';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -394,6 +395,7 @@ const SessionExerciseCard = React.memo(function SessionExerciseCard({
 });
 
 export default function WorkoutPlayerScreen({ navigation, route }) {
+  const insets = useSafeAreaInsets();
   const {
     templateId,
     workoutId,
@@ -409,6 +411,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   const [sessionExercises, setSessionExercises] = useState([]);
   const [exercises, setExercises] = useState([]);
   const [historyByExerciseId, setHistoryByExerciseId] = useState({});
+  const recentSessionsRef = useRef([]);
   const [showExerciseSearch, setShowExerciseSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMuscleFilter, setSelectedMuscleFilter] = useState('All');
@@ -636,7 +639,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
           ? supabase
               .from('workout_sessions')
               .select(
-                'id, started_at, workout_session_exercises(exercise_id, exercise_sets(weight_kg, reps_completed, is_warmup))'
+                'id, workout_id, started_at, completed_at, workout_session_exercises(exercise_id, exercises(name, muscle_groups), exercise_sets(weight_kg, reps_completed, is_warmup))'
               )
               .eq('user_id', user.id)
               .order('started_at', { ascending: false })
@@ -662,7 +665,9 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       const mergedCatalogExercises = mergeExercisesWithCatalog(exRes?.data || []);
       setExercises(mergedCatalogExercises);
 
-      const historyMap = buildHistoryMap(historyRes?.data || []);
+      const rawHistorySessions = historyRes?.data || [];
+      recentSessionsRef.current = rawHistorySessions;
+      const historyMap = buildHistoryMap(rawHistorySessions);
       setHistoryByExerciseId(historyMap);
 
       if (resumeDraft && Array.isArray(savedDraft?.sessionExercises) && savedDraft.sessionExercises.length > 0) {
@@ -761,7 +766,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         setSessionExercises(mappedTemplateExercises);
       }
     } catch (e) {
-      console.error('WorkoutPlayer fetchData error:', e);
+      if (__DEV__) console.error('WorkoutPlayer fetchData error:', e);
     } finally {
       hasHydratedRef.current = true;
       setLoading(false);
@@ -930,7 +935,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         'success'
       );
     } catch (err) {
-      console.error('Save routine error:', err);
+      if (__DEV__) console.error('Save routine error:', err);
       showAlert('Could Not Save Routine', err?.message || 'Please check your connection and try again.');
     } finally {
       setSavingRoutine(false);
@@ -1029,7 +1034,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         addExercise(createdEx);
       }
     } catch (err) {
-      console.error('Custom exercise insert error:', err);
+      if (__DEV__) console.error('Custom exercise insert error:', err);
       showAlert('Could Not Create', err?.message || 'Unable to save custom exercise right now.');
     } finally {
       setCreatingCustom(false);
@@ -1300,7 +1305,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         await supabase.from('user_achievements').insert(newlyEarnedRows);
       }
     } catch (achErr) {
-      console.warn('Non-blocking achievement check skipped:', achErr?.message || achErr);
+      if (__DEV__) console.warn('Non-blocking achievement check skipped:', achErr?.message || achErr);
     }
   };
 
@@ -1415,6 +1420,28 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
 
       await clearActiveWorkoutDraft();
 
+      const currentCompletedSession = {
+        started_at: startD.toISOString(),
+        completed_at: endD.toISOString(),
+        workout_id: isValidUuid(resolvedTemplateId) ? resolvedTemplateId : null,
+        name: activeWorkoutTitle || workoutName || 'Workout Session',
+        workout_session_exercises: sessionExercises.map((ex) => ({
+          name: ex.name,
+          exercises: { name: ex.name, muscle_groups: ex.muscle_groups },
+          exercise_sets: (ex.sets || []).map((s) => ({
+            reps_completed: parseInt(s.reps, 10) || 0,
+            weight_kg: parseFloat(s.weight) || 0,
+            is_warmup: false,
+          })),
+        })),
+      };
+
+      syncSmartNotifications({
+        sessions: [currentCompletedSession, ...(recentSessionsRef.current || [])],
+        goal: userProfile?.goal || 'muscle_gain',
+        force: true,
+      }).catch(() => {});
+
       // Safe non-blocking milestone check (bounded so navigation never stalls)
       await Promise.race([
         evaluateAndUnlockAchievements(user.id, totalSessionVol),
@@ -1428,7 +1455,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         routes: [{ name: 'MainTabs', params: { screen: 'History' } }],
       });
     } catch (e) {
-      console.error('saveWorkout error:', e);
+      if (__DEV__) console.error('saveWorkout error:', e);
       showAlert('Error', 'Could not save workout. Try again.');
     } finally {
       setSaving(false);
@@ -1800,13 +1827,18 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         visible={showExerciseSearch}
         animationType="slide"
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         onRequestClose={() => setShowExerciseSearch(false)}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           className="flex-1 bg-black/60 justify-end"
         >
-          <View className="bg-white rounded-t-[44px] pt-7 pb-8 h-[88%]">
+          <View
+            style={{ paddingBottom: Math.max(insets.bottom, 16) + 16 }}
+            className="bg-white rounded-t-[44px] pt-7 h-[88%]"
+          >
             {/* MODAL HEADER */}
             <View className="px-6 flex-row justify-between items-center mb-5">
               <View className="flex-1 mr-3">
@@ -2046,6 +2078,8 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       <Modal
         visible={showExitModal}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
         onRequestClose={() => setShowExitModal(false)}
       >
@@ -2100,6 +2134,8 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       <Modal
         visible={showRoutineModal}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
         onRequestClose={() => setShowRoutineModal(false)}
       >
@@ -2160,6 +2196,8 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       <Modal
         visible={alertConfig.visible}
         transparent
+        statusBarTranslucent
+        navigationBarTranslucent
         animationType="fade"
         onRequestClose={() => setAlertConfig((prev) => ({ ...prev, visible: false }))}
       >

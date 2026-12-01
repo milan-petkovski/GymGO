@@ -131,20 +131,19 @@ export default function AuthScreen() {
 
     setLoading(true);
     const trimmedEmail = email.trim().toLowerCase();
-    const trimmedPassword = password.trim();
 
     try {
       if (view === 'login') {
         const { error } = await supabase.auth.signInWithPassword({
           email: trimmedEmail,
-          password: trimmedPassword,
+          password,
         });
         if (!error) {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } else if (error.message.toLowerCase().includes('email not confirmed')) {
           setView('verify');
           showAlert('Please verify your email first. A new code has been sent.', 'info');
-          await supabase.auth.resend({ type: 'signup', email: trimmedEmail });
+          await supabase.auth.resend({ type: 'signup', email: trimmedEmail }).catch(() => {});
         } else {
           showAlert(error.message);
         }
@@ -154,7 +153,7 @@ export default function AuthScreen() {
           error: signUpError,
         } = await supabase.auth.signUp({
           email: trimmedEmail,
-          password: trimmedPassword,
+          password,
           options: {
             data: {
               first_name: firstName.trim(),
@@ -214,21 +213,28 @@ export default function AuthScreen() {
   }
 
   async function handleResendCode() {
-    if (resendTimer > 0) return;
+    if (resendTimer > 0 || loading) return;
     setLoading(true);
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
-      email: email.trim().toLowerCase(),
-    });
-    setLoading(false);
-    if (error) showAlert(error.message);
-    else {
-      showAlert('Verification code resent!', 'success');
-      setResendTimer(30);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: email.trim().toLowerCase(),
+      });
+      if (error) {
+        showAlert(error.message);
+      } else {
+        showAlert('Verification code resent!', 'success');
+        setResendTimer(30);
+      }
+    } catch (err) {
+      showAlert(err?.message || 'Unable to resend verification code. Check your connection.');
+    } finally {
+      setLoading(false);
     }
   }
 
   async function handleResetPassword() {
+    if (loading) return;
     if (!email.trim()) {
       setFieldErrors({ email: 'Please enter your email address' });
       return;
@@ -239,12 +245,18 @@ export default function AuthScreen() {
     }
 
     setLoading(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase());
-    setLoading(false);
-    if (error) showAlert(error.message);
-    else {
-      showAlert('Password reset link sent to your email!', 'success');
-      setView('login');
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase());
+      if (error) {
+        showAlert(error.message);
+      } else {
+        showAlert('Password reset link sent to your email!', 'success');
+        setView('login');
+      }
+    } catch (err) {
+      showAlert(err?.message || 'Unable to send reset link. Check your connection.');
+    } finally {
+      setLoading(false);
     }
   }
 

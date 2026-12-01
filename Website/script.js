@@ -39,8 +39,20 @@ window.addEventListener('resize', () => {
   }
 }, { passive: true });
 
+// -------- PRELOADER FAILSAFE --------
+let preloaderCompleted = false;
+setTimeout(() => {
+  if (preloaderCompleted) return;
+  const preloader = document.getElementById('preloader');
+  if (preloader) preloader.classList.add('hidden');
+  document.body.classList.add('is-loaded');
+  document.documentElement.classList.add('is-loaded');
+  document.querySelectorAll('.reveal').forEach((el) => el.classList.add('active'));
+}, 4000);
+
 // -------- PRELOADER --------
 window.addEventListener('load', () => {
+  preloaderCompleted = true;
   const preloader = document.getElementById('preloader');
   const logo = document.querySelector('.preloader-logo');
   const percentText = document.getElementById('preloaderPercent');
@@ -1307,7 +1319,7 @@ if (typeof lucide !== 'undefined') {
 // -----------------------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', () => {
   // 1. Download Events
-  const downloadElements = document.querySelectorAll('a[href*="play.google.com"], .nav-cta, .btn-primary');
+  const downloadElements = document.querySelectorAll('a[href*="play.google.com"]');
   downloadElements.forEach(el => {
     el.addEventListener('click', () => {
       const location = el.closest('nav') ? 'navbar' : (el.closest('.hero') ? 'hero' : 'content');

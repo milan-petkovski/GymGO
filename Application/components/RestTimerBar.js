@@ -35,14 +35,13 @@ export default function RestTimerBar({
     scheduleRestTimerNotification(safeSecs, label);
 
     const syncRemaining = () => {
-      if (!endTimestampRef.current) return;
+      if (!endTimestampRef.current || completedRef.current) return;
       const diffMs = endTimestampRef.current - Date.now();
       const secsLeft = Math.max(0, Math.ceil(diffMs / 1000));
       setRemaining((prev) => (prev !== secsLeft ? secsLeft : prev));
 
-      if (secsLeft <= 0 && !completedRef.current) {
+      if (secsLeft <= 0) {
         completedRef.current = true;
-        clearInterval(interval);
         cancelRestTimerNotification();
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         try { Vibration.vibrate([0, 250, 120, 250]); } catch (_) {}

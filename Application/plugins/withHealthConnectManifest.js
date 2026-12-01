@@ -1,4 +1,4 @@
-const { AndroidConfig, withAndroidManifest } = require('expo/config-plugins');
+const { AndroidConfig, withAndroidManifest, withMainActivity } = require('expo/config-plugins');
 
 const REQUIRED_PERMISSIONS = [
   'android.permission.POST_NOTIFICATIONS',
@@ -44,13 +44,18 @@ module.exports = function withHealthConnectManifest(config) {
     manifest.queries = manifest.queries || [{ package: [] }];
     const queriesBlock = manifest.queries[0];
     queriesBlock.package = queriesBlock.package || [];
-    const hasHealthQuery = queriesBlock.package.some(
-      (pkg) => pkg?.$?.['android:name'] === 'com.google.android.apps.healthdata'
-    );
-    if (!hasHealthQuery) {
-      queriesBlock.package.push({
-        $: { 'android:name': 'com.google.android.apps.healthdata' },
-      });
+    for (const pkgName of [
+      'com.google.android.apps.healthdata',
+      'com.google.android.healthconnect.controller',
+    ]) {
+      const hasHealthQuery = queriesBlock.package.some(
+        (pkg) => pkg?.$?.['android:name'] === pkgName
+      );
+      if (!hasHealthQuery) {
+        queriesBlock.package.push({
+          $: { 'android:name': pkgName },
+        });
+      }
     }
 
     // 3. Ensure MainActivity rationale intent-filter (Android 13 and below)
@@ -102,4 +107,26 @@ module.exports = function withHealthConnectManifest(config) {
 
     return modConfig;
   });
+
+  config = withMainActivity(config, (modConfig) => {
+    let contents = modConfig.modResults.contents || '';
+    const delegateImport = 'import dev.matinzd.healthconnect.permissions.HealthConnectPermissionDelegate';
+    if (!contents.includes(delegateImport)) {
+      contents = contents.replace(
+        'import android.os.Bundle',
+        `import android.os.Bundle\n${delegateImport}`
+      );
+    }
+    const delegateCall = 'HealthConnectPermissionDelegate.setPermissionDelegate(this)';
+    if (!contents.includes(delegateCall)) {
+      contents = contents.replace(
+        /super\.onCreate\((?:null|savedInstanceState)\)/,
+        (match) => `${match}\n    ${delegateCall}`
+      );
+    }
+    modConfig.modResults.contents = contents;
+    return modConfig;
+  });
+
+  return config;
 };
