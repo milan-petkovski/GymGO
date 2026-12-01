@@ -77,6 +77,7 @@ ios/
 .expo/
 web-build/
 StoreAssets/
+Keystore/
 *.jks
 *.keystore
 *.p8

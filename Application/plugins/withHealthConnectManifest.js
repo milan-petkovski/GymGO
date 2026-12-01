@@ -7,11 +7,17 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.health.READ_DISTANCE',
 ];
 
+const REMOVED_PERMISSIONS = [
+  'android.permission.READ_MEDIA_IMAGES',
+  'android.permission.READ_MEDIA_VIDEO',
+];
+
 module.exports = function withHealthConnectManifest(config) {
   return withAndroidManifest(config, (modConfig) => {
     const manifest = modConfig.modResults.manifest;
+    AndroidConfig.Manifest.ensureToolsAvailable(modConfig.modResults);
 
-    // 1. Ensure permissions
+    // 1. Ensure permissions & strip unneeded broad media permissions
     manifest['uses-permission'] = manifest['uses-permission'] || [];
     for (const perm of REQUIRED_PERMISSIONS) {
       const exists = manifest['uses-permission'].some(
@@ -19,6 +25,18 @@ module.exports = function withHealthConnectManifest(config) {
       );
       if (!exists) {
         manifest['uses-permission'].push({ $: { 'android:name': perm } });
+      }
+    }
+    for (const perm of REMOVED_PERMISSIONS) {
+      const existing = manifest['uses-permission'].find(
+        (item) => item?.$?.['android:name'] === perm
+      );
+      if (existing) {
+        existing.$['tools:node'] = 'remove';
+      } else {
+        manifest['uses-permission'].push({
+          $: { 'android:name': perm, 'tools:node': 'remove' },
+        });
       }
     }
 
