@@ -31,6 +31,9 @@ import { useOnboardingStore } from '../store/useOnboardingStore';
 
 const PRIVACY_URL = 'https://gymgo.milanwebportal.com/privacy.html';
 const TERMS_URL = 'https://gymgo.milanwebportal.com/terms.html';
+const AUTH_REDIRECT_URL = 'https://gymgo.milanwebportal.com';
+const MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const LOGIN_COOLDOWN_MS = 60 * 1000;
 
 export default function AuthScreen() {
   const [view, setView] = useState('login'); // 'login', 'signup', 'forgot', 'verify'
@@ -46,6 +49,8 @@ export default function AuthScreen() {
   const passwordRef = useRef(null);
   const codeInputRef = useRef(null);
   const alertTimeoutRef = useRef(null);
+  const failedLoginCountRef = useRef(0);
+  const loginLockedUntilRef = useRef(0);
   const [resendTimer, setResendTimer] = useState(0);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -97,11 +102,11 @@ export default function AuthScreen() {
     const errors = {};
 
     if (view === 'signup') {
-      if (!firstName.trim()) {
-        errors.firstName = 'Please enter your first name';
+      if (!firstName.trim() || firstName.trim().length > 60) {
+        errors.firstName = 'Please enter a valid first name (1-60 chars)';
       }
-      if (!lastName.trim()) {
-        errors.lastName = 'Please enter your last name';
+      if (!lastName.trim() || lastName.trim().length > 60) {
+        errors.lastName = 'Please enter a valid last name (1-60 chars)';
       }
       if (!agreedToTerms) {
         errors.terms = 'You must accept the Privacy Policy and Terms of Service';
@@ -110,13 +115,28 @@ export default function AuthScreen() {
 
     if (!email.trim()) {
       errors.email = 'Please enter your email address';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    } else if (
+      email.trim().length > 180 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())
+    ) {
       errors.email = 'Please enter a valid email address';
     }
 
     if (view !== 'forgot') {
       if (!password) {
         errors.password = 'Please enter your password';
+      } else if (password.length > 128) {
+        errors.password = 'Password cannot exceed 128 characters';
+      } else if (view === 'signup') {
+        if (
+          password.length < 8 ||
+          !/[a-z]/.test(password) ||
+          !/[A-Z]/.test(password) ||
+          !/\d/.test(password)
+        ) {
+          errors.password =
+            'Use at least 8 characters with uppercase, lowercase, and a number';
+        }
       } else if (password.length < 6) {
         errors.password = 'Password must be at least 6 characters';
       }
@@ -129,6 +149,12 @@ export default function AuthScreen() {
   async function handleAuth() {
     if (!validateForm()) return;
 
+    if (view === 'login' && Date.now() < loginLockedUntilRef.current) {
+      const waitSec = Math.max(1, Math.ceil((loginLockedUntilRef.current - Date.now()) / 1000));
+      showAlert(`Too many failed attempts. Please wait ${waitSec}s before trying again.`);
+      return;
+    }
+
     setLoading(true);
     const trimmedEmail = email.trim().toLowerCase();
 
@@ -139,15 +165,30 @@ export default function AuthScreen() {
           password,
         });
         if (!error) {
+          failedLoginCountRef.current = 0;
+          loginLockedUntilRef.current = 0;
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } else if (error.message.toLowerCase().includes('email not confirmed')) {
           setView('verify');
           showAlert('Please verify your email first. A new code has been sent.', 'info');
-          await supabase.auth.resend({ type: 'signup', email: trimmedEmail }).catch(() => {});
+          await supabase.auth
+            .resend({
+              type: 'signup',
+              email: trimmedEmail,
+              options: { emailRedirectTo: AUTH_REDIRECT_URL },
+            })
+            .catch(() => {});
         } else {
+          failedLoginCountRef.current += 1;
+          if (failedLoginCountRef.current >= MAX_FAILED_LOGIN_ATTEMPTS) {
+            loginLockedUntilRef.current = Date.now() + LOGIN_COOLDOWN_MS;
+            failedLoginCountRef.current = 0;
+          }
           showAlert(error.message);
         }
       } else if (view === 'signup') {
+        const cleanFirst = firstName.trim().slice(0, 60);
+        const cleanLast = lastName.trim().slice(0, 60);
         const {
           data: { user, session },
           error: signUpError,
@@ -155,9 +196,10 @@ export default function AuthScreen() {
           email: trimmedEmail,
           password,
           options: {
+            emailRedirectTo: AUTH_REDIRECT_URL,
             data: {
-              first_name: firstName.trim(),
-              last_name: lastName.trim(),
+              first_name: cleanFirst,
+              last_name: cleanLast,
             },
           },
         });
@@ -165,11 +207,11 @@ export default function AuthScreen() {
         if (signUpError) {
           showAlert(signUpError.message);
         } else if (session) {
-          setBasicInfo(firstName.trim(), lastName.trim(), trimmedEmail);
+          setBasicInfo(cleanFirst, cleanLast, trimmedEmail);
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           showAlert('Account created successfully!', 'success');
         } else if (user) {
-          setBasicInfo(firstName.trim(), lastName.trim(), trimmedEmail);
+          setBasicInfo(cleanFirst, cleanLast, trimmedEmail);
           setView('verify');
           showAlert('Verification code sent to your email!', 'success');
         }
@@ -246,7 +288,10 @@ export default function AuthScreen() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase());
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        email.trim().toLowerCase(),
+        { redirectTo: AUTH_REDIRECT_URL }
+      );
       if (error) {
         showAlert(error.message);
       } else {

@@ -6,7 +6,6 @@ import { StatusBar } from 'expo-status-bar';
 import { View, Text, Platform, TouchableOpacity, ActivityIndicator, Image } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as NavigationBar from 'expo-navigation-bar';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createStackNavigator, TransitionPresets } from '@react-navigation/stack';
 import { ShieldAlert, RefreshCw } from 'lucide-react-native';
 import MainTabs from './navigation/MainTabs';
@@ -19,8 +18,9 @@ import CheckoutScreen from './screens/CheckoutScreen';
 import PremiumScreen from './screens/PremiumScreen';
 
 import { supabase } from './supabaseClient';
-import { initBilling } from './services/billingService';
+import { initBilling, resetBillingSession } from './services/billingService';
 import { registerSmartNotificationResponseListener } from './services/smartNotifications';
+import { secureGetItem, secureSetItem, scopeUserKey, STORAGE_KEYS } from './services/secureStorage';
 
 const Stack = createStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -108,10 +108,10 @@ export default function App() {
   const resolveProfile = useCallback(async (currentSession) => {
     const uid = currentSession?.user?.id;
     if (!uid) return false;
-    const cacheKey = `gymgo_setup_complete_${uid}`;
+    const cacheKey = scopeUserKey(STORAGE_KEYS.SETUP_COMPLETE_PREFIX, uid);
 
     try {
-      const cached = await AsyncStorage.getItem(cacheKey);
+      const cached = await secureGetItem(cacheKey);
       if (cached === '1') {
         return true;
       }
@@ -130,7 +130,7 @@ export default function App() {
       ]);
       const verified = Boolean(result?.data?.is_verified);
       if (verified) {
-        AsyncStorage.setItem(cacheKey, '1').catch(() => {});
+        secureSetItem(cacheKey, '1').catch(() => {});
       }
       return verified;
     } catch {
@@ -162,6 +162,7 @@ export default function App() {
           };
         });
       } else if (event === 'SIGNED_OUT') {
+        resetBillingSession().catch(() => {});
         setAuthState({ session: null, setupComplete: false, resolving: false });
       }
     });

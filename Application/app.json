@@ -3,7 +3,7 @@
     "name": "Gym Go",
     "slug": "GymGO",
     "scheme": "gymgo",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "orientation": "portrait",
     "icon": "./assets/1.png",
     "userInterfaceStyle": "light",
@@ -28,11 +28,12 @@
         {
           "android": {
             "minSdkVersion": 26,
+            "usesCleartextTraffic": false,
             "reactNativeArchitectures": "arm64-v8a",
             "ndkVersion": "26.1.10909125",
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "extraProguardRules": "-keep class com.swmansion.reanimated.** { *; }\n-keep class com.facebook.react.turbomodule.** { *; }\n-keep class com.facebook.hermes.** { *; }\n-keep class com.facebook.jni.** { *; }\n-keep class com.revenuecat.purchases.** { *; }\n-dontwarn com.revenuecat.purchases.**\n-keep class com.google.android.gms.ads.** { *; }\n-dontwarn com.google.android.gms.ads.**\n-keep class androidx.health.connect.** { *; }\n-keep class dev.matinzd.healthconnect.** { *; }\n-keep class com.horcrux.svg.** { *; }\n-keep class expo.modules.notifications.** { *; }"
+            "extraProguardRules": "-keep class com.facebook.react.turbomodule.** { *; }\n-keep class com.facebook.hermes.** { *; }\n-keep class com.facebook.jni.** { *; }\n-keep class com.revenuecat.purchases.** { *; }\n-dontwarn com.revenuecat.purchases.**\n-keep class com.google.android.gms.ads.** { *; }\n-dontwarn com.google.android.gms.ads.**\n-keep class androidx.health.connect.** { *; }\n-keep class dev.matinzd.healthconnect.** { *; }\n-keep class com.horcrux.svg.** { *; }\n-keep class expo.modules.notifications.** { *; }\n-assumenosideeffects class android.util.Log {\n    public static int d(...);\n    public static int v(...);\n    public static int i(...);\n}"
           }
         }
       ],
@@ -71,7 +72,17 @@
       "barStyle": "dark-content"
     },
     "android": {
-      "versionCode": 4,
+      "versionCode": 5,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"

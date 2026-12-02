@@ -22,6 +22,7 @@ import {
   SdkAvailabilityStatus,
 } from '../services/healthConnectSafe';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
+import { fetchPublicProfileCards } from '../services/publicProfilesService';
 import {
   Flame,
   Zap,
@@ -383,7 +384,7 @@ export default function HomeScreen({ navigation }) {
           .limit(400),
         supabase
           .from('trainer_profiles')
-          .select('*, profiles:user_id(first_name, last_name, avatar_url, is_verified)')
+          .select('*')
           .eq('is_active', true)
           .limit(5),
         supabase
@@ -400,7 +401,7 @@ export default function HomeScreen({ navigation }) {
         supabase.from('user_purchases').select('program_id').eq('user_id', user.id),
         supabase
           .from('training_programs')
-          .select('*, trainer_profiles(profiles(first_name, last_name))')
+          .select('*, trainer_profiles(user_id)')
           .eq('is_active', true),
         Platform.OS === 'android' ? syncHealthData() : Promise.resolve(null),
       ]);
@@ -416,14 +417,37 @@ export default function HomeScreen({ navigation }) {
       const activeGoals = unwrap(2);
       const achievements = unwrap(3);
       const allSessionsData = unwrap(4);
-      const trainersData = unwrap(5);
+      const rawTrainersData = unwrap(5) || [];
       const history = unwrap(6);
       const faqsData = unwrap(7);
       const nutrition = unwrap(8);
       const hydration = unwrap(9);
       const purchases = unwrap(10);
-      const allProgramsData = unwrap(11);
+      const rawAllProgramsData = unwrap(11) || [];
       const healthResult = unwrap(12);
+
+      const publicCardUserIds = [
+        ...rawTrainersData.map((t) => t.user_id).filter(Boolean),
+        ...rawAllProgramsData.map((p) => p.trainer_profiles?.user_id).filter(Boolean),
+      ];
+      const publicCardsMap =
+        publicCardUserIds.length > 0
+          ? await fetchPublicProfileCards(publicCardUserIds)
+          : new Map();
+
+      const trainersData = rawTrainersData.map((t) => ({
+        ...t,
+        profiles: publicCardsMap.get(t.user_id) || null,
+      }));
+      const allProgramsData = rawAllProgramsData.map((p) => ({
+        ...p,
+        trainer_profiles: p.trainer_profiles
+          ? {
+              ...p.trainer_profiles,
+              profiles: publicCardsMap.get(p.trainer_profiles.user_id) || null,
+            }
+          : null,
+      }));
 
       const detailedRecent = history || [];
       const rawAllSessions = allSessionsData || [];

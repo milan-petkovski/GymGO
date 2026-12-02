@@ -10,6 +10,11 @@ const REQUIRED_PERMISSIONS = [
 const REMOVED_PERMISSIONS = [
   'android.permission.READ_MEDIA_IMAGES',
   'android.permission.READ_MEDIA_VIDEO',
+  'android.permission.CAMERA',
+  'android.permission.RECORD_AUDIO',
+  'android.permission.MODIFY_AUDIO_SETTINGS',
+  'android.permission.USE_BIOMETRIC',
+  'android.permission.USE_FINGERPRINT',
 ];
 
 module.exports = function withHealthConnectManifest(config) {
@@ -58,8 +63,12 @@ module.exports = function withHealthConnectManifest(config) {
       }
     }
 
-    // 3. Ensure MainActivity rationale intent-filter (Android 13 and below)
+    // 3. Enforce strict Android application flags & MainActivity rationale intent-filter
     const mainApp = AndroidConfig.Manifest.getMainApplicationOrThrow(modConfig.modResults);
+    mainApp.$ = mainApp.$ || {};
+    mainApp.$['android:allowBackup'] = 'false';
+    mainApp.$['android:fullBackupContent'] = 'false';
+    mainApp.$['android:usesCleartextTraffic'] = 'false';
     const mainActivity = (mainApp.activity || []).find(
       (act) => act?.$?.['android:name'] === '.MainActivity'
     );
@@ -122,6 +131,37 @@ module.exports = function withHealthConnectManifest(config) {
       contents = contents.replace(
         /super\.onCreate\((?:null|savedInstanceState)\)/,
         (match) => `${match}\n    ${delegateCall}`
+      );
+    }
+    if (!contents.includes('enableHighRefreshRate')) {
+      contents = contents.replace(
+        delegateCall,
+        `${delegateCall}\n    enableHighRefreshRate()`
+      );
+      contents = contents.replace(
+        'override fun getMainComponentName()',
+        `private fun enableHighRefreshRate() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      try {
+        val currentDisplay = display ?: return
+        val currentMode = currentDisplay.mode ?: return
+        val bestMode = currentDisplay.supportedModes
+          .filter {
+            it.physicalWidth == currentMode.physicalWidth &&
+              it.physicalHeight == currentMode.physicalHeight
+          }
+          .maxByOrNull { it.refreshRate }
+        if (bestMode != null && bestMode.modeId != currentMode.modeId) {
+          val params = window.attributes
+          params.preferredDisplayModeId = bestMode.modeId
+          window.attributes = params
+        }
+      } catch (_: Throwable) {
+      }
+    }
+  }
+
+  override fun getMainComponentName()`
       );
     }
     modConfig.modResults.contents = contents;

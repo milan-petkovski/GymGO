@@ -7,6 +7,14 @@ export const FALLBACK_DISPLAY_PRICING = {
   monthly: '$9.99/mo',
 };
 
+const PREMIUM_ENTITLEMENT_IDS = [
+  'premium',
+  'pro',
+  'gymgo_premium',
+  'elite',
+  'gymgo_elite',
+];
+
 let PurchasesModule = null;
 let isConfigured = false;
 let configuredUserId = null;
@@ -43,7 +51,7 @@ function loadPurchasesSDK() {
       return PurchasesModule;
     }
     return null;
-  } catch (err) {
+  } catch {
     return null;
   }
 }
@@ -67,11 +75,92 @@ function resolveRevenueCatApiKey() {
   return '';
 }
 
+/**
+ * Strictly checks explicit subscription entitlement identifiers so one-time
+ * course entitlements never grant full-app Premium access.
+ */
 function hasActivePremiumEntitlement(customerInfo) {
   const active = customerInfo?.entitlements?.active;
   if (!active || typeof active !== 'object') return false;
-  if (active.premium || active.pro || active.gymgo_premium) return true;
-  return Object.keys(active).length > 0;
+  return PREMIUM_ENTITLEMENT_IDS.some((id) => {
+    const ent = active[id];
+    if (!ent) return false;
+    return typeof ent === 'object' ? ent.isActive !== false : Boolean(ent);
+  });
+}
+
+function hasPurchasedCourseInCustomerInfo(customerInfo, programId, candidateProductId) {
+  if (!customerInfo || typeof customerInfo !== 'object') return false;
+  const normalizedSlug = `gymgo_program_${String(programId || '').replace(/[^a-zA-Z0-9_]/g, '_')}`;
+  const expectedIds = new Set(
+    [candidateProductId, normalizedSlug].filter(Boolean).map((v) => String(v).trim())
+  );
+
+  const purchasedIds = Array.isArray(customerInfo.allPurchasedProductIdentifiers)
+    ? customerInfo.allPurchasedProductIdentifiers
+    : [];
+  if (purchasedIds.some((pid) => expectedIds.has(String(pid || '').trim()))) {
+    return true;
+  }
+
+  const nonSubTx = Array.isArray(customerInfo.nonSubscriptionTransactions)
+    ? customerInfo.nonSubscriptionTransactions
+    : [];
+  return nonSubTx.some((tx) =>
+    expectedIds.has(String(tx?.productIdentifier || tx?.productId || '').trim())
+  );
+}
+
+async function waitForServerEntitlementSync({ userId, programId = null, maxAttempts = 4 }) {
+  if (!userId) return false;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      if (programId) {
+        const { data } = await supabase
+          .from('user_purchases')
+          .select('id')
+          .eq('user_id', userId)
+          .eq('program_id', programId)
+          .maybeSingle();
+        if (data?.id) return true;
+      } else {
+        const { data } = await supabase
+          .from('profiles')
+          .select('is_premium')
+          .eq('id', userId)
+          .maybeSingle();
+        if (data?.is_premium === true) return true;
+      }
+    } catch {
+      // Retry until webhook finishes
+    }
+    if (attempt < maxAttempts - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    }
+  }
+  return false;
+}
+
+/**
+ * Resets cached RevenueCat user identity on logout or account deletion to prevent
+ * subscription leakage across accounts on shared devices.
+ */
+export async function resetBillingSession() {
+  const Purchases = loadPurchasesSDK();
+  const hadUser = Boolean(configuredUserId);
+  configuredUserId = null;
+
+  if (!Purchases || !isConfigured) {
+    return;
+  }
+
+  try {
+    if (hadUser && typeof Purchases.logOut === 'function') {
+      await Purchases.logOut();
+    }
+  } catch {
+    // Safe ignore if RevenueCat user is already anonymous
+  }
 }
 
 /**
@@ -91,7 +180,7 @@ export async function initBilling(userId = null) {
   }
 
   try {
-    const cleanUserId = userId ? String(userId) : null;
+    const cleanUserId = userId ? String(userId).trim() : null;
     if (!isConfigured) {
       Purchases.configure(
         cleanUserId ? { apiKey, appUserID: cleanUserId } : { apiKey }
@@ -180,7 +269,7 @@ export async function getSubscriptionOfferings() {
       packages: availablePackages,
       isLiveStore: availablePackages.length > 0,
     };
-  } catch (err) {
+  } catch {
     return {
       ...FALLBACK_DISPLAY_PRICING,
       annualPackage: null,
@@ -193,9 +282,13 @@ export async function getSubscriptionOfferings() {
 
 /**
  * Initiates native subscription purchase for 'annual' or 'monthly' plan.
+ * Entitlement persistence is handled strictly server-side via RevenueCat webhook.
  */
 export async function purchasePremiumPlan(planType = 'annual', userId = null) {
-  await initBilling(userId);
+  const resolvedUserId =
+    userId || (await getAuthenticatedUser().then((u) => u?.id || null));
+
+  await initBilling(resolvedUserId);
   const Purchases = loadPurchasesSDK();
 
   if (!Purchases || !isConfigured) {
@@ -227,26 +320,22 @@ export async function purchasePremiumPlan(planType = 'annual', userId = null) {
 
     const purchaseResult = await Purchases.purchasePackage(targetPackage);
     const customerInfo = purchaseResult?.customerInfo;
-    const isPremium = hasActivePremiumEntitlement(customerInfo);
+    const storeEntitled = hasActivePremiumEntitlement(customerInfo);
 
-    if (isPremium && userId) {
-      try {
-        await supabase
-          .from('profiles')
-          .update({ is_premium: true })
-          .eq('id', userId);
-      } catch (_) {
-        // Server webhook or RLS handles authoritative sync
-      }
-    }
+    const serverSynced = storeEntitled
+      ? await waitForServerEntitlementSync({ userId: resolvedUserId })
+      : false;
+
+    const isPremium = serverSynced || storeEntitled;
 
     return {
       success: isPremium,
       isPremium,
+      serverSynced,
       customerInfo,
       message: isPremium
         ? 'GymGO Premium unlocked successfully.'
-        : 'Purchase completed, awaiting entitlement activation.',
+        : 'Purchase completed, awaiting server entitlement confirmation.',
     };
   } catch (err) {
     if (err?.userCancelled) {
@@ -265,6 +354,7 @@ export async function purchasePremiumPlan(planType = 'annual', userId = null) {
 
 /**
  * Purchases an individual training course/program via RevenueCat non-renewing / one-time product.
+ * Server entitlement recording is performed strictly by the RevenueCat webhook.
  */
 export async function purchaseCourseProgram(program, userId = null) {
   const programId = typeof program === 'object' ? program?.id : program;
@@ -275,7 +365,10 @@ export async function purchaseCourseProgram(program, userId = null) {
     };
   }
 
-  await initBilling(userId);
+  const resolvedUserId =
+    userId || (await getAuthenticatedUser().then((u) => u?.id || null));
+
+  await initBilling(resolvedUserId);
   const Purchases = loadPurchasesSDK();
 
   if (!Purchases || !isConfigured) {
@@ -313,23 +406,24 @@ export async function purchaseCourseProgram(program, userId = null) {
         ? await Purchases.purchaseStoreProduct(storeProduct)
         : await Purchases.purchaseProduct(storeProduct.identifier || candidateProductId);
 
-    if (userId) {
-      try {
-        await supabase.from('user_purchases').insert({
-          user_id: userId,
-          program_id: programId,
-          price_paid: Number(program?.price) || 0,
-        });
-      } catch (_) {
-        // Already unlocked or server-side handled
-      }
-    }
+    const customerInfo = purchaseResult?.customerInfo || null;
+    const verifiedStoreUnlock =
+      hasPurchasedCourseInCustomerInfo(customerInfo, programId, candidateProductId) ||
+      Boolean(purchaseResult?.productIdentifier);
+
+    const serverSynced = verifiedStoreUnlock
+      ? await waitForServerEntitlementSync({ userId: resolvedUserId, programId })
+      : false;
 
     return {
-      success: true,
-      unlocked: programId,
-      customerInfo: purchaseResult?.customerInfo || null,
-      message: 'Training program unlocked successfully.',
+      success: serverSynced || verifiedStoreUnlock,
+      unlocked: serverSynced || verifiedStoreUnlock ? programId : null,
+      serverSynced,
+      customerInfo,
+      message:
+        serverSynced || verifiedStoreUnlock
+          ? 'Training program unlocked successfully.'
+          : 'Purchase completed, awaiting server confirmation.',
     };
   } catch (err) {
     if (err?.userCancelled) {
@@ -347,10 +441,13 @@ export async function purchaseCourseProgram(program, userId = null) {
 }
 
 /**
- * Restores store purchases via RevenueCat and syncs server-side premium/course entitlements.
+ * Restores store purchases via RevenueCat and reads authoritative server entitlements.
  */
 export async function restoreUserPurchases(userId = null) {
-  await initBilling(userId);
+  const resolvedUserId =
+    userId || (await getAuthenticatedUser().then((u) => u?.id || null));
+
+  await initBilling(resolvedUserId);
   const Purchases = loadPurchasesSDK();
 
   let rcPremium = false;
@@ -360,7 +457,7 @@ export async function restoreUserPurchases(userId = null) {
     try {
       customerInfo = await Purchases.restorePurchases();
       rcPremium = hasActivePremiumEntitlement(customerInfo);
-    } catch (_) {
+    } catch {
       rcPremium = false;
     }
   }
@@ -368,10 +465,11 @@ export async function restoreUserPurchases(userId = null) {
   let dbPremium = false;
   let unlockedProgramIds = [];
 
-  const resolvedUserId =
-    userId || (await getAuthenticatedUser().then((u) => u?.id || null));
-
   if (resolvedUserId) {
+    if (rcPremium) {
+      await waitForServerEntitlementSync({ userId: resolvedUserId, maxAttempts: 2 });
+    }
+
     try {
       const { data: profileRow } = await supabase
         .from('profiles')
@@ -380,13 +478,8 @@ export async function restoreUserPurchases(userId = null) {
         .maybeSingle();
       if (profileRow?.is_premium) {
         dbPremium = true;
-      } else if (rcPremium) {
-        await supabase
-          .from('profiles')
-          .update({ is_premium: true })
-          .eq('id', resolvedUserId);
       }
-    } catch (_) {
+    } catch {
       // Ignore profile query errors if offline
     }
 
@@ -398,12 +491,12 @@ export async function restoreUserPurchases(userId = null) {
       if (Array.isArray(unlocks)) {
         unlockedProgramIds = unlocks.map((u) => u.program_id).filter(Boolean);
       }
-    } catch (_) {
+    } catch {
       // Optional table depending on backend schema
     }
   }
 
-  const isPremium = rcPremium || dbPremium;
+  const isPremium = dbPremium || rcPremium;
   const anyRestored = isPremium || unlockedProgramIds.length > 0;
 
   return {
@@ -422,11 +515,11 @@ export async function restoreUserPurchases(userId = null) {
  */
 export async function redeemPromoCode(code, targetProgramId = null) {
   const cleanCode = String(code || '').trim();
-  if (!cleanCode) {
+  if (cleanCode.length < 3 || cleanCode.length > 64) {
     return {
       success: false,
       unlocked: null,
-      message: 'Please enter a promo code.',
+      message: 'Please enter a valid promo code.',
     };
   }
 
@@ -445,7 +538,7 @@ export async function redeemPromoCode(code, targetProgramId = null) {
     }
 
     if (data && typeof data === 'object') {
-      const ok = Boolean(data.success ?? data.ok ?? data.valid ?? true);
+      const ok = Boolean(data.success ?? data.ok ?? data.valid ?? false);
       const unlocked =
         data.unlocked ??
         data.reward_type ??
@@ -469,11 +562,11 @@ export async function redeemPromoCode(code, targetProgramId = null) {
       unlocked: data ? (targetProgramId ? 'program' : 'premium') : null,
       message: data ? 'Promo code redeemed successfully.' : 'Invalid promo code.',
     };
-  } catch (err) {
+  } catch {
     return {
       success: false,
       unlocked: null,
-      message: err?.message || 'Network error while redeeming promo code.',
+      message: 'Network error while redeeming promo code.',
     };
   }
 }

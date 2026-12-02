@@ -1,6 +1,6 @@
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { Platform, View, Text } from 'react-native';
+import { Platform } from 'react-native';
 import { triggerTabPressHaptic } from '../utils/haptics';
 import { 
   Home, 

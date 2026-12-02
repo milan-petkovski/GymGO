@@ -22,7 +22,7 @@ import {
   AlertCircle,
   RotateCcw,
 } from 'lucide-react-native';
-import { supabase } from '../supabaseClient';
+import { supabase, getAuthenticatedUser } from '../supabaseClient';
 
 function getDirectLink(url) {
   if (!url) return null;
@@ -80,6 +80,41 @@ export default function VideoPlayerScreen({ navigation, route }) {
     setLoadingPlaylist(true);
     try {
       if (program?.id) {
+        // Verify server-side entitlement for paid/premium programs before loading video streams
+        const isPaidProgram = Boolean(program.is_premium) || Number(program.price) > 0;
+        if (isPaidProgram) {
+          const user = await getAuthenticatedUser();
+          if (!user) {
+            setPlaylist([]);
+            navigation.replace('Premium');
+            return;
+          }
+
+          const [profileRes, purchaseRes] = await Promise.all([
+            supabase.from('profiles').select('is_premium, role').eq('id', user.id).maybeSingle(),
+            supabase
+              .from('user_purchases')
+              .select('id')
+              .eq('user_id', user.id)
+              .eq('program_id', program.id)
+              .maybeSingle(),
+          ]);
+
+          const entitled = Boolean(
+            purchaseRes?.data?.id ||
+              profileRes?.data?.is_premium ||
+              profileRes?.data?.role === 'admin' ||
+              profileRes?.data?.role === 'staff' ||
+              profileRes?.data?.role === 'trainer'
+          );
+
+          if (!entitled) {
+            setPlaylist([]);
+            navigation.replace('Checkout', { program });
+            return;
+          }
+        }
+
         const { data, error } = await supabase
           .from('program_videos')
           .select('*')
@@ -93,7 +128,8 @@ export default function VideoPlayerScreen({ navigation, route }) {
         }
       }
 
-      if (program?.video_url) {
+      const isPaidProgram = Boolean(program?.is_premium) || Number(program?.price) > 0;
+      if (!isPaidProgram && program?.video_url) {
         setPlaylist([
           {
             id: program.id || 'single',
@@ -105,17 +141,7 @@ export default function VideoPlayerScreen({ navigation, route }) {
         setPlaylist([]);
       }
     } catch {
-      setPlaylist(
-        program?.video_url
-          ? [
-              {
-                id: program.id || 'single',
-                title: program.title || 'Course Session',
-                video_url: program.video_url,
-              },
-            ]
-          : []
-      );
+      setPlaylist([]);
     } finally {
       setLoadingPlaylist(false);
     }

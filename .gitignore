@@ -21,6 +21,7 @@ pnpm-debug.log*
 
 # Environment / Secrets
 .env
+.env.*
 .env.local
 .env.development.local
 .env.test.local
@@ -28,6 +29,12 @@ pnpm-debug.log*
 .env*.local
 *.env
 !.env.example
+Application/.env
+Application/.env.*
+!Application/.env.example
+Website/.env
+Website/.env.*
+!Website/.env.example
 
 # IDEs / Editors
 .vscode/
@@ -78,10 +85,14 @@ ios/
 web-build/
 StoreAssets/
 Keystore/
+*credentials*.txt
 *.jks
 *.keystore
 *.p8
 *.p12
+*.pem
+*.cer
+*.der
 *.key
 *.mobileprovision
 *.orig.*

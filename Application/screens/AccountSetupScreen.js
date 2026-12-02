@@ -94,7 +94,7 @@ export default function AccountSetupScreen({ onComplete }) {
       Animated.timing(progressAnim, {
         toValue: step <= 4 ? step / 4 : 1,
         duration: 300,
-        useNativeDriver: false,
+        useNativeDriver: true,
       }),
     ]).start();
 
@@ -123,7 +123,7 @@ export default function AccountSetupScreen({ onComplete }) {
         toValue: 1,
         duration: 2400,
         easing: Easing.linear,
-        useNativeDriver: false,
+        useNativeDriver: true,
       });
       progAnim.start(({ finished }) => {
         if (finished) setStep(6);
@@ -311,7 +311,7 @@ export default function AccountSetupScreen({ onComplete }) {
       const metaFirst = user.user_metadata?.first_name || '';
       const metaLast = user.user_metadata?.last_name || '';
       const cleanFirstName = (store.firstName || metaFirst || 'Athlete').trim().substring(0, 50);
-      const cleanLastName = (store.lastName || metaLast || '').trim().substring(0, 50);
+      const cleanLastName = (store.lastName || metaLast || 'Member').trim().substring(0, 50);
 
       const rawHeight = parseFloat(String(store.height || '').replace(',', '.')) || 175;
       const rawWeight = parseFloat(String(store.weight || '').replace(',', '.')) || 75;
@@ -330,9 +330,7 @@ export default function AccountSetupScreen({ onComplete }) {
         )
       );
 
-      const { error } = await supabase.from('profiles').upsert({
-        id: user.id,
-        email: user.email,
+      const profilePayload = {
         first_name: cleanFirstName,
         last_name: cleanLastName,
         gender: store.gender,
@@ -341,9 +339,26 @@ export default function AccountSetupScreen({ onComplete }) {
         date_of_birth: dateString,
         activity_level: store.activityLevel,
         is_verified: true,
-      });
+        updated_at: new Date().toISOString(),
+      };
 
-      if (error) throw error;
+      const { data: updatedRows, error: updateErr } = await supabase
+        .from('profiles')
+        .update(profilePayload)
+        .eq('id', user.id)
+        .select('id');
+
+      if (updateErr) throw updateErr;
+
+      // Fallback insert only if auth trigger had not yet materialized the profile row
+      if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+        const { error: insertErr } = await supabase.from('profiles').insert({
+          id: user.id,
+          email: user.email,
+          ...profilePayload,
+        });
+        if (insertErr) throw insertErr;
+      }
 
       await Promise.all([
         supabase
@@ -396,12 +411,14 @@ export default function AccountSetupScreen({ onComplete }) {
 
       <View className="flex-1">
         {step <= 4 && (
-          <View className="h-1.5 w-full bg-gray-100 mt-2">
+          <View className="h-1.5 w-full bg-gray-100 mt-2 overflow-hidden">
             <Animated.View
               style={{
-                width: progressAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }),
+                width: '100%',
                 height: '100%',
                 backgroundColor: '#FF5722',
+                transformOrigin: 'left',
+                transform: [{ scaleX: progressAnim }],
               }}
             />
           </View>
@@ -703,12 +720,11 @@ export default function AccountSetupScreen({ onComplete }) {
                   <View className="w-64 h-2 bg-gray-100 rounded-full overflow-hidden mt-4">
                     <Animated.View
                       style={{
-                        width: processingProgress.interpolate({
-                          inputRange: [0, 1],
-                          outputRange: ['0%', '100%'],
-                        }),
+                        width: '100%',
                         height: '100%',
                         backgroundColor: '#FF5722',
+                        transformOrigin: 'left',
+                        transform: [{ scaleX: processingProgress }],
                       }}
                     />
                   </View>

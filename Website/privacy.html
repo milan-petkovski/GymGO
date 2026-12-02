@@ -9,7 +9,10 @@
     content="GymGo Privacy Policy and Account Data Deletion instructions. Learn how GymGo protects your workout, nutrition, and profile data.">
   <meta name="theme-color" content="#FF5722">
   <link rel="icon" type="image/png" href="/images/logotrans.png">
-  <script src="https://unpkg.com/lucide@0.469.0"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap" crossorigin="anonymous" referrerpolicy="no-referrer">
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" integrity="sha384-hJnF5AwidE18GSWTAGHv3ByzzvfNZ1Tcx5y1UUV3WkauuMCEzBJBMSwSt/PUPXnM" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-V7BCVH74J4"></script>
   <script src="/analytics.js"></script>
@@ -154,16 +157,16 @@
       <div class="chat-form-row">
         <div>
           <label for="widgetName" class="visually-hidden">Your Name</label>
-          <input type="text" id="widgetName" name="name" class="chat-field" placeholder="Your name" autocomplete="name" required>
+          <input type="text" id="widgetName" name="name" class="chat-field" placeholder="Your name" autocomplete="name" minlength="2" maxlength="100" required>
         </div>
         <div>
           <label for="widgetEmail" class="visually-hidden">Your Email</label>
-          <input type="email" id="widgetEmail" name="email" class="chat-field" placeholder="Your email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" required>
+          <input type="email" id="widgetEmail" name="email" class="chat-field" placeholder="Your email" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" minlength="5" maxlength="150" required>
         </div>
       </div>
       <div>
         <label for="widgetMessage" class="visually-hidden">Message</label>
-        <textarea id="widgetMessage" name="message" class="chat-field chat-textarea" rows="2" placeholder="How can we help?" required></textarea>
+        <textarea id="widgetMessage" name="message" class="chat-field chat-textarea" rows="2" placeholder="How can we help?" minlength="5" maxlength="2000" required></textarea>
       </div>
       <div class="chat-error" id="widgetError" role="alert"></div>
       <div class="chat-form-actions">
@@ -182,9 +185,9 @@
     <span>Support</span>
   </button>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollToPlugin.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" integrity="sha384-g4NTh/Iv5PPU4xPyhEWqPcwtNXOvdaDI8LLnyYfyNZOjKJeYQyjzQ9X5275eBjpt" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollToPlugin.min.js" integrity="sha384-RVPQwTb0fPz9kI8s5GwAq1Qioto9fnEQt1aKGSQSm8xV6+DIdBSgcCShoHqfKnhv" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js" integrity="sha384-Z3REaz79l2IaAZqJsSABtTbhjgOUYyV3p90XNnAPCSHg3EMTz1fouunq9WZRtj3d" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="module" src="/script.js"></script>
 </body>
 

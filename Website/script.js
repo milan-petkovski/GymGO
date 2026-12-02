@@ -946,7 +946,32 @@ if (backToTopBtn) {
 // -----------------------------------------------------------------------------
 // SUPABASE SUPPORT TICKET SUBMISSION HELPER
 // -----------------------------------------------------------------------------
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const SUPPORT_COOLDOWN_MS = 30000;
+const LAST_TICKET_TS_KEY = 'gymgo_last_ticket_ts';
+
+function getRemainingSupportCooldownSec() {
+  try {
+    const lastTs = Number(sessionStorage.getItem(LAST_TICKET_TS_KEY) || 0);
+    if (Number.isFinite(lastTs) && lastTs > 0) {
+      const elapsed = Date.now() - lastTs;
+      if (elapsed >= 0 && elapsed < SUPPORT_COOLDOWN_MS) {
+        return Math.ceil((SUPPORT_COOLDOWN_MS - elapsed) / 1000);
+      }
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+  return 0;
+}
+
+function markSupportTicketSubmitted() {
+  try {
+    sessionStorage.setItem(LAST_TICKET_TS_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
 
 async function postSupportTicket(payload) {
   const response = await fetch(SUPABASE_TICKETS_URL, {
@@ -1085,10 +1110,16 @@ function initMainSupportForm() {
       return;
     }
 
-    const name = document.getElementById('supportName').value.trim();
-    const email = document.getElementById('supportEmail').value.trim();
-    const subject = document.getElementById('supportSubject').value.trim() || 'General Support';
-    const message = document.getElementById('supportMessage').value.trim();
+    const cooldownSec = getRemainingSupportCooldownSec();
+    if (cooldownSec > 0) {
+      renderBanner('error', `Please wait ${cooldownSec}s before sending another request.`);
+      return;
+    }
+
+    const name = document.getElementById('supportName').value.trim().slice(0, 100);
+    const email = document.getElementById('supportEmail').value.trim().slice(0, 150);
+    const subject = (document.getElementById('supportSubject').value.trim() || 'General Support').slice(0, 200);
+    const message = document.getElementById('supportMessage').value.trim().slice(0, 3000);
 
     if (submitBtn) submitBtn.disabled = true;
     if (submitText) submitText.textContent = 'Sending...';
@@ -1101,6 +1132,8 @@ function initMainSupportForm() {
         message,
         source: 'website'
       });
+
+      markSupportTicketSubmitted();
 
       renderBanner(
         'success',
@@ -1242,12 +1275,18 @@ function initQuickSupportWidget() {
       return;
     }
 
-    const name = nameInput.value.trim();
-    const email = emailInput.value.trim();
-    const message = messageInput.value.trim();
+    const cooldownSec = getRemainingSupportCooldownSec();
+    if (cooldownSec > 0) {
+      showWidgetError(`Please wait ${cooldownSec}s before sending another message.`);
+      return;
+    }
+
+    const name = nameInput.value.trim().slice(0, 100);
+    const email = emailInput.value.trim().slice(0, 150);
+    const message = messageInput.value.trim().slice(0, 2000);
 
     if (name.length < 2) {
-      showWidgetError('Please enter your name.');
+      showWidgetError('Please enter your name (at least 2 characters).');
       nameInput.focus();
       return;
     }
@@ -1258,8 +1297,8 @@ function initQuickSupportWidget() {
       return;
     }
 
-    if (message.length < 2) {
-      showWidgetError('Please enter a message before sending.');
+    if (message.length < 5) {
+      showWidgetError('Please enter a message (at least 5 characters).');
       messageInput.focus();
       return;
     }
@@ -1276,6 +1315,8 @@ function initQuickSupportWidget() {
         message,
         source: 'widget'
       });
+
+      markSupportTicketSubmitted();
 
       try {
         sessionStorage.setItem('gymgo_support_name', name);

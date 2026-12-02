@@ -1,6 +1,13 @@
 import { Platform } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
+import { getAuthenticatedUser } from '../supabaseClient';
+import {
+  secureGetItem,
+  secureSetItem,
+  secureRemoveItem,
+  scopeUserKey,
+  STORAGE_KEYS,
+} from './secureStorage';
 import {
   calculateMuscleRecovery,
   calculateStreak,
@@ -9,10 +16,16 @@ import {
 } from './smartEngine';
 import { BUILTIN_WORKOUT_TEMPLATES } from '../data/workoutCatalog';
 
-const SMART_CHANNEL_ID = 'gymgo-smart-coach';
-const PREFS_STORAGE_KEY = 'gymgo_smart_notifications_prefs';
-const SCHEDULED_IDS_KEY = 'gymgo_smart_notification_ids';
-const LAST_SYNC_AT_KEY = 'gymgo_smart_notifications_last_sync';
+const SMART_CHANNEL_ID = 'gymgo-smart-coach-private';
+
+async function resolveSmartKeys(userId = null) {
+  const uid = userId || (await getAuthenticatedUser().then((u) => u?.id || null));
+  return {
+    prefsKey: scopeUserKey(STORAGE_KEYS.SMART_PREFS_PREFIX, uid),
+    idsKey: scopeUserKey(STORAGE_KEYS.SMART_IDS_PREFIX, uid),
+    syncKey: scopeUserKey(STORAGE_KEYS.SMART_SYNC_PREFIX, uid),
+  };
+}
 
 export const DEFAULT_SMART_NOTIFICATION_PREFS = {
   enabled: true,
@@ -82,7 +95,7 @@ async function ensureSmartNotificationReady(Notifications, askIfNeeded = false) 
         sound: 'default',
         enableVibrate: true,
         lightColor: '#FF5722',
-        lockscreenVisibility: Notifications.AndroidNotificationVisibility?.PUBLIC ?? 1,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility?.PRIVATE ?? 0,
       });
       channelReady = true;
     } catch {
@@ -108,9 +121,10 @@ async function ensureSmartNotificationReady(Notifications, askIfNeeded = false) 
   }
 }
 
-export async function loadSmartNotificationPrefs() {
+export async function loadSmartNotificationPrefs(userId = null) {
   try {
-    const raw = await AsyncStorage.getItem(PREFS_STORAGE_KEY);
+    const { prefsKey } = await resolveSmartKeys(userId);
+    const raw = await secureGetItem(prefsKey);
     if (!raw) return { ...DEFAULT_SMART_NOTIFICATION_PREFS };
     const parsed = JSON.parse(raw);
     return {
@@ -122,12 +136,13 @@ export async function loadSmartNotificationPrefs() {
   }
 }
 
-export async function saveSmartNotificationPrefs(nextPrefs) {
+export async function saveSmartNotificationPrefs(nextPrefs, userId = null) {
+  const { prefsKey } = await resolveSmartKeys(userId);
   const merged = {
     ...DEFAULT_SMART_NOTIFICATION_PREFS,
     ...(nextPrefs && typeof nextPrefs === 'object' ? nextPrefs : {}),
   };
-  await AsyncStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(merged));
+  await secureSetItem(prefsKey, JSON.stringify(merged));
   return merged;
 }
 
@@ -188,10 +203,11 @@ function clampNotificationHour(date) {
   return d;
 }
 
-export async function cancelAllSmartNotifications() {
+export async function cancelAllSmartNotifications(userId = null) {
   const Notifications = getNotificationsModule();
   try {
-    const rawIds = await AsyncStorage.getItem(SCHEDULED_IDS_KEY);
+    const { idsKey } = await resolveSmartKeys(userId);
+    const rawIds = await secureGetItem(idsKey);
     const ids = rawIds ? JSON.parse(rawIds) : [];
     if (Notifications && Array.isArray(ids)) {
       await Promise.allSettled(
@@ -202,7 +218,10 @@ export async function cancelAllSmartNotifications() {
         )
       );
     }
-    await AsyncStorage.removeItem(SCHEDULED_IDS_KEY);
+    if (Notifications && typeof Notifications.cancelAllScheduledNotificationsAsync === 'function') {
+      await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+    }
+    await secureRemoveItem(idsKey);
   } catch {
     // Non-fatal
   }
@@ -248,17 +267,19 @@ export async function syncSmartNotifications(context = {}) {
     return { scheduled: 0, permissionGranted: false };
   }
 
+  const { syncKey, idsKey } = await resolveSmartKeys(context.userId || null);
+
   // Avoid excessive rescheduling unless forced or > 10s elapsed
   if (!context.force) {
     try {
-      const lastSync = Number(await AsyncStorage.getItem(LAST_SYNC_AT_KEY)) || 0;
+      const lastSync = Number(await secureGetItem(syncKey)) || 0;
       if (Date.now() - lastSync < 10000) {
         return { skipped: true };
       }
     } catch {}
   }
 
-  await cancelAllSmartNotifications();
+  await cancelAllSmartNotifications(context.userId || null);
 
   const now = new Date();
   const sessions = Array.isArray(context.sessions) ? context.sessions : [];
@@ -407,8 +428,8 @@ export async function syncSmartNotifications(context = {}) {
       }
     }
 
-    await AsyncStorage.setItem(SCHEDULED_IDS_KEY, JSON.stringify(scheduledIds));
-    await AsyncStorage.setItem(LAST_SYNC_AT_KEY, String(Date.now()));
+    await secureSetItem(idsKey, JSON.stringify(scheduledIds));
+    await secureSetItem(syncKey, String(Date.now()));
     return { scheduled: scheduledIds.length, preferredHour };
   } catch {
     return { scheduled: scheduledIds.length };

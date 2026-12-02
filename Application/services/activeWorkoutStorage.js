@@ -1,27 +1,45 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { getAuthenticatedUser } from '../supabaseClient';
+import {
+  secureGetItem,
+  secureSetItem,
+  secureRemoveItem,
+  scopeUserKey,
+  STORAGE_KEYS,
+} from './secureStorage';
 
-const ACTIVE_WORKOUT_KEY = 'gymgo_active_workout_draft_v1';
 const MAX_DRAFT_AGE_MS = 24 * 60 * 60 * 1000;
 
-export async function saveActiveWorkoutDraft(draft) {
+async function resolveDraftKey(userId = null) {
+  const uid = userId || (await getAuthenticatedUser().then((u) => u?.id || null));
+  if (!uid) return null;
+  return scopeUserKey(STORAGE_KEYS.ACTIVE_WORKOUT_PREFIX, uid);
+}
+
+export async function saveActiveWorkoutDraft(draft, userId = null) {
   try {
     if (!draft || !Array.isArray(draft.sessionExercises) || draft.sessionExercises.length === 0) {
       return false;
     }
+    const key = await resolveDraftKey(userId);
+    if (!key) return false;
+
     const payload = {
       ...draft,
       savedAt: Date.now(),
     };
-    await AsyncStorage.setItem(ACTIVE_WORKOUT_KEY, JSON.stringify(payload));
+    await secureSetItem(key, JSON.stringify(payload));
     return true;
   } catch {
     return false;
   }
 }
 
-export async function loadActiveWorkoutDraft() {
+export async function loadActiveWorkoutDraft(userId = null) {
   try {
-    const raw = await AsyncStorage.getItem(ACTIVE_WORKOUT_KEY);
+    const key = await resolveDraftKey(userId);
+    if (!key) return null;
+
+    const raw = await secureGetItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (
@@ -29,11 +47,11 @@ export async function loadActiveWorkoutDraft() {
       !Array.isArray(parsed.sessionExercises) ||
       parsed.sessionExercises.length === 0
     ) {
-      await AsyncStorage.removeItem(ACTIVE_WORKOUT_KEY);
+      await secureRemoveItem(key);
       return null;
     }
     if (parsed.savedAt && Date.now() - Number(parsed.savedAt) > MAX_DRAFT_AGE_MS) {
-      await AsyncStorage.removeItem(ACTIVE_WORKOUT_KEY);
+      await secureRemoveItem(key);
       return null;
     }
     return parsed;
@@ -42,9 +60,12 @@ export async function loadActiveWorkoutDraft() {
   }
 }
 
-export async function clearActiveWorkoutDraft() {
+export async function clearActiveWorkoutDraft(userId = null) {
   try {
-    await AsyncStorage.removeItem(ACTIVE_WORKOUT_KEY);
+    const key = await resolveDraftKey(userId);
+    if (key) {
+      await secureRemoveItem(key);
+    }
     return true;
   } catch {
     return false;

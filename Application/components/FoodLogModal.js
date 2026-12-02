@@ -209,12 +209,15 @@ export default function FoodLogModal({ visible, onClose, onLogMeal }) {
   };
 
   const handleMacroChange = (key, rawVal) => {
-    const cleaned = rawVal.replace(/[^0-9.]/g, '');
+    const cleaned = rawVal.replace(/[^0-9.]/g, '').slice(0, 7);
+    const numVal = parseFloat(cleaned);
+    const bounded =
+      cleaned && Number.isFinite(numVal) && numVal > 1500 ? '1500' : cleaned;
     setFoodData((prev) => {
-      const next = { ...prev, [key]: cleaned };
+      const next = { ...prev, [key]: bounded };
       const autoCal = calculateCaloriesFromMacros(next.protein, next.carbs, next.fats);
       if ((!prev.calories || prev.calories === String(macroCalories)) && autoCal > 0) {
-        next.calories = String(autoCal);
+        next.calories = String(Math.min(15000, autoCal));
       }
       return next;
     });
@@ -283,18 +286,19 @@ export default function FoodLogModal({ visible, onClose, onLogMeal }) {
   };
 
   const handleAddCustomMeal = async () => {
-    if (!foodData.name.trim() || submittingFood) return;
-    const resolvedCalories = parseInt(foodData.calories, 10) || macroCalories;
+    const cleanName = foodData.name.trim().slice(0, 120);
+    if (!cleanName || submittingFood) return;
+    const resolvedCalories = Math.min(15000, parseInt(foodData.calories, 10) || macroCalories);
     if (!resolvedCalories || resolvedCalories <= 0) return;
 
-    const prot = Math.max(0, parseFloat(foodData.protein) || 0);
-    const carb = Math.max(0, parseFloat(foodData.carbs) || 0);
-    const fat = Math.max(0, parseFloat(foodData.fats) || 0);
+    const prot = Math.min(1500, Math.max(0, parseFloat(foodData.protein) || 0));
+    const carb = Math.min(1500, Math.max(0, parseFloat(foodData.carbs) || 0));
+    const fat = Math.min(1500, Math.max(0, parseFloat(foodData.fats) || 0));
 
     setSubmittingFood(true);
     try {
       const payload = {
-        name: foodData.name.trim(),
+        name: cleanName,
         type: foodData.type,
         calories: resolvedCalories,
         protein: prot,
@@ -514,6 +518,8 @@ export default function FoodLogModal({ visible, onClose, onLogMeal }) {
                 keyExtractor={(item) => item.id}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
+                removeClippedSubviews={Platform.OS === 'android'}
+                updateCellsBatchingPeriod={16}
                 initialNumToRender={12}
                 maxToRenderPerBatch={14}
                 windowSize={5}

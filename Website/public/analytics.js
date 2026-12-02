@@ -16,5 +16,5 @@ gtag('consent', 'default', {
 gtag('js', new Date());
 gtag('config', 'G-V7BCVH74J4', {
   anonymize_ip: true,
-  cookie_flags: 'SameSite=None;Secure'
+  cookie_flags: 'SameSite=Lax;Secure'
 });

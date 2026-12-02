@@ -17,6 +17,10 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as Haptics from 'expo-haptics';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
 import {
+  fetchPublicProfileCards,
+  fetchProgramEpisodeCounts,
+} from '../services/publicProfilesService';
+import {
   ChevronLeft,
   Star,
   Play,
@@ -85,7 +89,7 @@ export default function TrainerDetailScreen({ navigation, route }) {
           ? supabase.from('training_programs').select('*').eq('is_active', true)
           : supabase
               .from('trainer_profiles')
-              .select('*, profiles:user_id(*), training_programs(*), gyms(*)')
+              .select('*, training_programs(*), gyms(*)')
               .eq('id', trainer.id)
               .single(),
         user
@@ -115,6 +119,7 @@ export default function TrainerDetailScreen({ navigation, route }) {
       }
 
       let activePrograms = [];
+      let trainerUserId = null;
       if (isTeam) {
         activePrograms = primaryRes?.data || [];
         setTrainerDetails({
@@ -136,6 +141,7 @@ export default function TrainerDetailScreen({ navigation, route }) {
         setPrograms(activePrograms);
       } else if (primaryRes?.data) {
         const tpData = primaryRes.data;
+        trainerUserId = tpData.user_id || null;
         setTrainerDetails(tpData);
         activePrograms = (tpData.training_programs || []).filter((p) => p.is_active !== false);
         setPrograms(activePrograms);
@@ -147,33 +153,40 @@ export default function TrainerDetailScreen({ navigation, route }) {
 
       const progIds = activePrograms.map((p) => p.id);
       const revData = reviewsRes?.data || [];
-      const reviewerIds = !isTeam
-        ? [...new Set(revData.map((r) => r.user_id).filter(Boolean))]
-        : [];
+      const cardLookupIds = [
+        ...(trainerUserId ? [trainerUserId] : []),
+        ...(!isTeam ? revData.map((r) => r.user_id).filter(Boolean) : []),
+      ];
 
-      const [vidsRes, reviewerProfilesRes] = await Promise.all([
-        progIds.length > 0
-          ? supabase.from('program_videos').select('id, program_id').in('program_id', progIds)
-          : Promise.resolve({ data: [] }),
-        reviewerIds.length > 0
-          ? supabase.from('profiles').select('id, first_name, last_name').in('id', reviewerIds)
-          : Promise.resolve({ data: [] }),
+      const [countsMap, profileCardsMap] = await Promise.all([
+        progIds.length > 0 ? fetchProgramEpisodeCounts(progIds) : Promise.resolve({}),
+        cardLookupIds.length > 0 ? fetchPublicProfileCards(cardLookupIds) : Promise.resolve(new Map()),
       ]);
 
+      if (!isTeam && primaryRes?.data && trainerUserId) {
+        setTrainerDetails((prev) =>
+          prev
+            ? {
+                ...prev,
+                profiles: profileCardsMap.get(trainerUserId) || null,
+              }
+            : prev
+        );
+      }
+
       if (progIds.length > 0) {
-        const counts = {};
-        (vidsRes?.data || []).forEach((v) => {
-          counts[v.program_id] = (counts[v.program_id] || 0) + 1;
-        });
-        setEpisodeCounts(counts);
+        setEpisodeCounts(countsMap);
       }
 
       if (!isTeam && revData.length > 0) {
         const profilesMap = {};
-        (reviewerProfilesRes?.data || []).forEach((rp) => {
-          profilesMap[rp.id] = `${rp.first_name || 'Athlete'} ${
-            rp.last_name ? `${rp.last_name[0]}.` : ''
-          }`.trim();
+        profileCardsMap.forEach((rp, id) => {
+          const lastInitial = rp.last_name
+            ? rp.last_name.endsWith('.')
+              ? rp.last_name
+              : `${rp.last_name[0]}.`
+            : '';
+          profilesMap[id] = `${rp.first_name || 'Athlete'} ${lastInitial}`.trim();
         });
 
         const enriched = revData.map((r) => ({

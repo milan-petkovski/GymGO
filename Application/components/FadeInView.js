@@ -1,7 +1,13 @@
 import React, { useRef, useEffect } from 'react';
 import { Animated, Easing } from 'react-native';
 
-export default function FadeInView({ delay = 0, children, style, ready = true, ...props }) {
+const FadeInView = React.memo(function FadeInView({
+  delay = 0,
+  children,
+  style,
+  ready = true,
+  ...props
+}) {
   const opacity = useRef(new Animated.Value(0)).current;
   const translateY = useRef(new Animated.Value(6)).current;
   const scale = useRef(new Animated.Value(0.99)).current;
@@ -62,8 +68,14 @@ export default function FadeInView({ delay = 0, children, style, ready = true, .
   }, [ready, effectiveDelay, opacity, translateY, scale]);
 
   return (
-    <Animated.View {...props} style={[{ opacity, transform: [{ translateY }, { scale }] }, style]}>
+    <Animated.View
+      {...props}
+      renderToHardwareTextureAndroid
+      style={[{ opacity, transform: [{ translateY }, { scale }] }, style]}
+    >
       {children}
     </Animated.View>
   );
-}
+});
+
+export default FadeInView;

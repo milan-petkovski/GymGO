@@ -4,6 +4,8 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const REVENUECAT_WEBHOOK_SECRET = Deno.env.get('REVENUECAT_WEBHOOK_SECRET') ?? '';
 
+const MAX_BODY_BYTES = 65_536;
+
 const ACTIVE_SUBSCRIPTION_EVENTS = new Set([
   'INITIAL_PURCHASE',
   'RENEWAL',
@@ -16,136 +18,288 @@ const EXPIRED_SUBSCRIPTION_EVENTS = new Set(['EXPIRATION', 'REFUND']);
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function resolveTargetUserUuid(event: Record<string, unknown> | undefined): string | null {
-  const candidates: string[] = [];
-  if (typeof event?.app_user_id === 'string') candidates.push(event.app_user_id.trim());
-  if (typeof event?.original_app_user_id === 'string') {
-    candidates.push(event.original_app_user_id.trim());
-  }
-  if (Array.isArray(event?.aliases)) {
-    for (const alias of event.aliases) {
-      if (typeof alias === 'string') candidates.push(alias.trim());
-    }
-  }
-  return candidates.find((id) => UUID_REGEX.test(id)) ?? null;
+const JSON_HEADERS = {
+  'Content-Type': 'application/json; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+function jsonResponse(payload: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: JSON_HEADERS });
 }
 
-function timingSafeEqualString(a: string, b: string): boolean {
-  const enc = new TextEncoder();
-  const aBytes = enc.encode(a);
-  const bBytes = enc.encode(b);
-  if (aBytes.length !== bBytes.length) return false;
+/**
+ * Constant-time secret verification over fixed-length SHA-256 digests so
+ * secret length cannot leak via early-return timing side channels.
+ */
+async function timingSafeVerifySecret(provided: string, expected: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [providedHash, expectedHash] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(provided)),
+    crypto.subtle.digest('SHA-256', encoder.encode(expected)),
+  ]);
+  const a = new Uint8Array(providedHash);
+  const b = new Uint8Array(expectedHash);
   let diff = 0;
-  for (let i = 0; i < aBytes.length; i += 1) {
-    diff |= aBytes[i] ^ bBytes[i];
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i];
   }
   return diff === 0;
 }
 
+function resolveTargetUserUuid(
+  event: Record<string, unknown>,
+  eventType: string
+): string | null {
+  const candidates: string[] = [];
+
+  // RevenueCat TRANSFER events carry destination user IDs in transferred_to
+  if (eventType === 'TRANSFER' && Array.isArray(event.transferred_to)) {
+    for (const target of event.transferred_to) {
+      if (typeof target === 'string') candidates.push(target.trim());
+    }
+  }
+
+  if (typeof event.app_user_id === 'string') {
+    candidates.push(event.app_user_id.trim());
+  }
+  if (typeof event.original_app_user_id === 'string') {
+    candidates.push(event.original_app_user_id.trim());
+  }
+  if (Array.isArray(event.aliases)) {
+    for (const alias of event.aliases) {
+      if (typeof alias === 'string') candidates.push(alias.trim());
+    }
+  }
+
+  return candidates.find((id) => UUID_REGEX.test(id)) ?? null;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Method not allowed' }), {
-      status: 405,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Method not allowed' }, 405);
   }
 
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !REVENUECAT_WEBHOOK_SECRET) {
-    return new Response(JSON.stringify({ error: 'Server webhook configuration incomplete' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ error: 'Service unavailable' }, 500);
   }
 
-  const authHeader = req.headers.get('Authorization') ?? '';
-  const expectedHeader = REVENUECAT_WEBHOOK_SECRET.startsWith('Bearer ')
-    ? REVENUECAT_WEBHOOK_SECRET
-    : `Bearer ${REVENUECAT_WEBHOOK_SECRET}`;
+  const authHeader = (req.headers.get('Authorization') ?? '').trim();
+  const cleanSecret = REVENUECAT_WEBHOOK_SECRET.trim();
+  const expectedHeader = cleanSecret.startsWith('Bearer ')
+    ? cleanSecret
+    : `Bearer ${cleanSecret}`;
 
-  if (!timingSafeEqualString(authHeader.trim(), expectedHeader.trim())) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-      status: 401,
-      headers: { 'Content-Type': 'application/json' },
-    });
+  if (!authHeader || !(await timingSafeVerifySecret(authHeader, expectedHeader))) {
+    return jsonResponse({ error: 'Unauthorized' }, 401);
+  }
+
+  const contentType = (req.headers.get('Content-Type') ?? '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return jsonResponse({ error: 'Unsupported media type' }, 415);
+  }
+
+  const contentLengthHeader = req.headers.get('Content-Length');
+  if (contentLengthHeader) {
+    const contentLength = Number(contentLengthHeader);
+    if (!Number.isFinite(contentLength) || contentLength > MAX_BODY_BYTES) {
+      return jsonResponse({ error: 'Payload too large' }, 413);
+    }
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    const rawBody = await req.text();
+    if (rawBody.length === 0 || rawBody.length > MAX_BODY_BYTES) {
+      return jsonResponse({ error: 'Invalid payload size' }, 400);
+    }
+    const parsed = JSON.parse(rawBody);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return jsonResponse({ error: 'Invalid JSON payload' }, 400);
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ error: 'Malformed JSON payload' }, 400);
   }
 
   try {
-    const body = await req.json();
-    const event = body?.event;
-    const eventType = String(event?.type ?? '').toUpperCase();
-    const rawAppUserId = String(event?.app_user_id ?? '').trim();
-    const productId = String(event?.product_id ?? '').trim();
-    const price = Number(event?.price ?? 0) || 0;
-
-    if (!rawAppUserId || !eventType) {
-      return new Response(JSON.stringify({ received: true, skipped: 'missing_user_or_type' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+    const rawEvent = body.event;
+    if (!rawEvent || typeof rawEvent !== 'object' || Array.isArray(rawEvent)) {
+      return jsonResponse({ error: 'Missing event payload' }, 400);
     }
 
-    const appUserId = resolveTargetUserUuid(event);
+    const event = rawEvent as Record<string, unknown>;
+    const eventType = typeof event.type === 'string' ? event.type.trim().toUpperCase() : '';
+    const eventId = typeof event.id === 'string' ? event.id.trim().slice(0, 128) : '';
+
+    if (!eventType) {
+      return jsonResponse({ error: 'Missing event type' }, 400);
+    }
+
+    if (eventType === 'TEST') {
+      return jsonResponse({ received: true, eventType: 'TEST' }, 200);
+    }
+
+    if (!eventId) {
+      return jsonResponse({ error: 'Missing event id' }, 400);
+    }
+
+    const appUserId = resolveTargetUserUuid(event, eventType);
     if (!appUserId) {
-      return new Response(JSON.stringify({ received: true, skipped: 'non_uuid_app_user_id' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return jsonResponse({ received: true, skipped: 'non_uuid_app_user_id' }, 200);
     }
+
+    const productId = typeof event.product_id === 'string' ? event.product_id.trim() : '';
+    const rawPrice = Number(event.price ?? 0);
+    const price = Number.isFinite(rawPrice) && rawPrice >= 0 && rawPrice <= 100_000 ? rawPrice : 0;
+
+    const rawEventTs = Number(event.event_timestamp_ms);
+    const eventTimestampMs =
+      Number.isFinite(rawEventTs) && rawEventTs > 0 ? Math.trunc(rawEventTs) : Date.now();
+    const eventTimestampIso = new Date(eventTimestampMs).toISOString();
+
+    const rawExpirationMs = Number(event.expiration_at_ms);
+    const isAlreadyExpired =
+      Number.isFinite(rawExpirationMs) &&
+      rawExpirationMs > 0 &&
+      rawExpirationMs < Date.now() - 60_000;
 
     const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
+    // Idempotency check: skip duplicate webhook deliveries safely
+    const { data: existingEvent, error: eventLookupErr } = await supabaseAdmin
+      .from('webhook_events')
+      .select('event_id')
+      .eq('event_id', eventId)
+      .maybeSingle();
+
+    if (eventLookupErr && eventLookupErr.code !== '42P01') {
+      console.error('Webhook idempotency lookup failed');
+      return jsonResponse({ error: 'Internal processing error' }, 500);
+    }
+
+    if (existingEvent) {
+      return jsonResponse({ received: true, duplicate: true }, 200);
+    }
+
     // Handle one-time course unlocks (product_id convention: gymgo_program_<uuid>)
     if (eventType === 'NON_RENEWING_PURCHASE' && productId.startsWith('gymgo_program_')) {
       const rawUuid = productId.replace(/^gymgo_program_/, '').replace(/_/g, '-');
       if (!UUID_REGEX.test(rawUuid)) {
-        return new Response(JSON.stringify({ received: true, skipped: 'invalid_program_uuid' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
+        return jsonResponse({ received: true, skipped: 'invalid_program_uuid' }, 200);
       }
-      const { data: existingPurchase } = await supabaseAdmin
+
+      const { error: purchaseErr } = await supabaseAdmin
         .from('user_purchases')
-        .select('id')
-        .eq('user_id', appUserId)
-        .eq('program_id', rawUuid)
+        .upsert(
+          {
+            user_id: appUserId,
+            program_id: rawUuid,
+            price_paid: price,
+          },
+          { onConflict: 'user_id,program_id', ignoreDuplicates: true }
+        );
+
+      if (purchaseErr) {
+        console.error('Webhook program purchase upsert failed');
+        return jsonResponse({ error: 'Internal processing error' }, 500);
+      }
+    } else if (ACTIVE_SUBSCRIPTION_EVENTS.has(eventType) || EXPIRED_SUBSCRIPTION_EVENTS.has(eventType)) {
+      const { data: currentProfile, error: profileReadErr } = await supabaseAdmin
+        .from('profiles')
+        .select('id, subscription_updated_at')
+        .eq('id', appUserId)
         .maybeSingle();
 
-      if (!existingPurchase) {
-        await supabaseAdmin.from('user_purchases').insert({
-          user_id: appUserId,
-          program_id: rawUuid,
-          price_paid: price,
-        });
+      if (profileReadErr) {
+        console.error('Webhook profile lookup failed');
+        return jsonResponse({ error: 'Internal processing error' }, 500);
       }
 
-      return new Response(JSON.stringify({ received: true, unlocked_program: rawUuid }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      if (!currentProfile) {
+        return jsonResponse({ received: true, skipped: 'profile_not_found' }, 200);
+      }
+
+      const prevUpdatedMs = currentProfile.subscription_updated_at
+        ? Date.parse(String(currentProfile.subscription_updated_at))
+        : 0;
+
+      // Prevent stale out-of-order webhook events from overwriting newer subscription state
+      if (Number.isFinite(prevUpdatedMs) && prevUpdatedMs > eventTimestampMs) {
+        await supabaseAdmin
+          .from('webhook_events')
+          .insert({
+            event_id: eventId,
+            provider: 'revenuecat',
+            event_type: eventType,
+            app_user_id: appUserId,
+            event_timestamp_ms: eventTimestampMs,
+          })
+          .then(() => {});
+        return jsonResponse({ received: true, skipped: 'stale_event' }, 200);
+      }
+
+      let nextIsPremium = ACTIVE_SUBSCRIPTION_EVENTS.has(eventType) && !isAlreadyExpired;
+
+      // Never wipe Premium on store EXPIRATION/REFUND if the user holds a valid redeemed Premium promo code
+      if (!nextIsPremium) {
+        const todayIsoDate = new Date().toISOString().slice(0, 10);
+        const { data: activePromoRows } = await supabaseAdmin
+          .from('user_promo_codes')
+          .select(
+            'id, granted_premium, promo_codes!inner(is_active, discount_type, discount_value, valid_until)'
+          )
+          .eq('user_id', appUserId);
+
+        const hasValidPromoPremium = Array.isArray(activePromoRows) && activePromoRows.some((row) => {
+          const pc = Array.isArray(row.promo_codes) ? row.promo_codes[0] : row.promo_codes;
+          if (!pc || pc.is_active === false) return false;
+          if (String(pc.discount_type || '').toLowerCase() !== 'percentage') return false;
+          if (Number(pc.discount_value || 0) < 100) return false;
+          if (pc.valid_until && String(pc.valid_until) < todayIsoDate) return false;
+          return row.granted_premium !== false;
+        });
+
+        if (hasValidPromoPremium) {
+          nextIsPremium = true;
+        }
+      }
+
+      const { error: profileUpdateErr } = await supabaseAdmin
+        .from('profiles')
+        .update({
+          is_premium: nextIsPremium,
+          subscription_updated_at: eventTimestampIso,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', appUserId);
+
+      if (profileUpdateErr) {
+        console.error('Webhook profile entitlement update failed');
+        return jsonResponse({ error: 'Internal processing error' }, 500);
+      }
     }
 
-    if (ACTIVE_SUBSCRIPTION_EVENTS.has(eventType)) {
-      await supabaseAdmin
-        .from('profiles')
-        .update({ is_premium: true, updated_at: new Date().toISOString() })
-        .eq('id', appUserId);
-    } else if (EXPIRED_SUBSCRIPTION_EVENTS.has(eventType)) {
-      await supabaseAdmin
-        .from('profiles')
-        .update({ is_premium: false, updated_at: new Date().toISOString() })
-        .eq('id', appUserId);
-    }
-
-    return new Response(JSON.stringify({ received: true, eventType }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
+    // Record processed event ID after successful DB state mutation
+    const { error: logErr } = await supabaseAdmin.from('webhook_events').insert({
+      event_id: eventId,
+      provider: 'revenuecat',
+      event_type: eventType,
+      app_user_id: appUserId,
+      event_timestamp_ms: eventTimestampMs,
     });
-  } catch (err) {
-    return new Response(
-      JSON.stringify({ error: err instanceof Error ? err.message : 'Invalid payload' }),
-      { status: 400, headers: { 'Content-Type': 'application/json' } }
-    );
+
+    // 23505 = concurrent duplicate delivery; safe to acknowledge 200
+    if (logErr && logErr.code !== '23505' && logErr.code !== '42P01') {
+      console.error('Webhook event log insert failed');
+      return jsonResponse({ error: 'Internal processing error' }, 500);
+    }
+
+    return jsonResponse({ received: true, eventType }, 200);
+  } catch {
+    console.error('Unhandled webhook processing error');
+    return jsonResponse({ error: 'Internal processing error' }, 500);
   }
 });

@@ -12,12 +12,72 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Music, X, ExternalLink, Trash2, Radio, Disc, Flame } from 'lucide-react-native';
+import { getAuthenticatedUser } from '../supabaseClient';
+import { secureGetItem, secureSetItem, scopeUserKey, STORAGE_KEYS } from '../services/secureStorage';
 
-const STORAGE_KEY = 'gymgo_music_links';
+const ALLOWED_MUSIC_HOSTS = new Set([
+  'open.spotify.com',
+  'spotify.link',
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+  'music.apple.com',
+  'itunes.apple.com',
+]);
+
+const SPOTIFY_URI_REGEX = /^spotify:(playlist|album|track|artist|show|episode):([a-zA-Z0-9]{8,64})$/i;
+
+function validateAndNormalizeMusicUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || trimmed.length > 500) return null;
+
+  if (SPOTIFY_URI_REGEX.test(trimmed)) {
+    return trimmed;
+  }
+
+  // Allow native Apple Music scheme (music://) strictly on Apple Music hosts
+  if (/^music:\/\//i.test(trimmed)) {
+    try {
+      const asHttps = new URL(trimmed.replace(/^music:\/\//i, 'https://'));
+      const host = asHttps.hostname.toLowerCase();
+      if (
+        !asHttps.username &&
+        !asHttps.password &&
+        (host === 'music.apple.com' || host === 'itunes.apple.com')
+      ) {
+        return `music://${asHttps.host}${asHttps.pathname}${asHttps.search}`;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  // Upgrade http:// to https:// and reject arbitrary custom URI schemes
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed.replace(/^http:\/\//i, 'https://')
+    : /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)
+      ? ''
+      : `https://${trimmed}`;
+
+  if (!candidate) return null;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_MUSIC_HOSTS.has(host)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 const PLATFORMS = [
   { id: 'spotify', label: 'Spotify', accent: '#22C55E', textClass: 'text-green-600', bgClass: 'bg-green-500', defaultSearch: 'https://open.spotify.com/genre/0JQ5DAqbMKFAXlCG6QvYQ4' },
@@ -92,15 +152,32 @@ export default function SoundtrackModal({ visible, onClose }) {
   ).current;
 
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((saved) => {
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          setMusicLinks({ spotify: '', youtube: '', apple: '', ...parsed });
+    let active = true;
+    async function loadSavedLinks() {
+      try {
+        const user = await getAuthenticatedUser();
+        const key = scopeUserKey(STORAGE_KEYS.MUSIC_LINKS_PREFIX, user?.id);
+        const saved = await secureGetItem(key);
+        if (!active || !saved) return;
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          setMusicLinks({
+            spotify: validateAndNormalizeMusicUrl(parsed.spotify) || '',
+            youtube: validateAndNormalizeMusicUrl(parsed.youtube) || '',
+            apple: validateAndNormalizeMusicUrl(parsed.apple) || '',
+          });
         }
-      })
-      .catch(() => {});
-  }, []);
+      } catch {
+        // Non-fatal
+      }
+    }
+    if (visible) {
+      loadSavedLinks();
+    }
+    return () => {
+      active = false;
+    };
+  }, [visible]);
 
   useEffect(() => {
     if (visible) {
@@ -135,15 +212,8 @@ export default function SoundtrackModal({ visible, onClose }) {
   const savedUrl = musicLinks[activePlatform];
   const curatedMixes = CURATED_MIXES_BY_PLATFORM[activePlatform] || CURATED_MIXES_BY_PLATFORM.spotify;
 
-  const normalizeUrl = (raw) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return '';
-    if (/^(https?:\/\/|spotify:|music:)/i.test(trimmed)) return trimmed;
-    return `https://${trimmed}`;
-  };
-
   const toWebFallbackUrl = (url) => {
-    const spotifyMatch = String(url || '').match(/^spotify:(playlist|album|track|artist):([a-zA-Z0-9]+)/i);
+    const spotifyMatch = String(url || '').match(SPOTIFY_URI_REGEX);
     if (spotifyMatch) {
       return `https://open.spotify.com/${spotifyMatch[1].toLowerCase()}/${spotifyMatch[2]}`;
     }
@@ -151,15 +221,17 @@ export default function SoundtrackModal({ visible, onClose }) {
   };
 
   const handleSaveLink = async () => {
-    const normalized = normalizeUrl(tempUrl);
-    if (!normalized || normalized.length < 10) {
-      setErrorMsg('Enter a valid playlist or station URL.');
+    const validated = validateAndNormalizeMusicUrl(tempUrl);
+    if (!validated) {
+      setErrorMsg('Enter an official HTTPS Spotify, YouTube Music, or Apple Music URL.');
       return;
     }
     try {
-      const updated = { ...musicLinks, [activePlatform]: normalized };
+      const user = await getAuthenticatedUser();
+      const key = scopeUserKey(STORAGE_KEYS.MUSIC_LINKS_PREFIX, user?.id);
+      const updated = { ...musicLinks, [activePlatform]: validated };
       setMusicLinks(updated);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      await secureSetItem(key, JSON.stringify(updated));
       setTempUrl('');
       setErrorMsg('');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -170,21 +242,27 @@ export default function SoundtrackModal({ visible, onClose }) {
 
   const handleRemoveLink = async () => {
     try {
+      const user = await getAuthenticatedUser();
+      const key = scopeUserKey(STORAGE_KEYS.MUSIC_LINKS_PREFIX, user?.id);
       const updated = { ...musicLinks, [activePlatform]: '' };
       setMusicLinks(updated);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      await secureSetItem(key, JSON.stringify(updated));
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
   };
 
   const handleOpenExternal = async (url) => {
-    if (!url) return;
+    const safeUrl = validateAndNormalizeMusicUrl(url);
+    if (!safeUrl) {
+      setErrorMsg('Blocked unsafe or unsupported audio link.');
+      return;
+    }
     setErrorMsg('');
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      await Linking.openURL(url);
+      await Linking.openURL(safeUrl);
     } catch {
-      const fallback = toWebFallbackUrl(url);
+      const fallback = toWebFallbackUrl(safeUrl);
       if (fallback) {
         try {
           await Linking.openURL(fallback);
@@ -290,6 +368,7 @@ export default function SoundtrackModal({ visible, onClose }) {
                   placeholder={`Paste ${currentPlatform.label} playlist URL...`}
                   placeholderTextColor="#94A3B8"
                   value={tempUrl}
+                  maxLength={500}
                   onChangeText={(val) => {
                     setTempUrl(val);
                     if (errorMsg) setErrorMsg('');

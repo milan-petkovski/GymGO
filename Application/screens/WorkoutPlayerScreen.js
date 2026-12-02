@@ -943,6 +943,10 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   };
 
   const addExercise = (ex, latestHistoryMap = null) => {
+    if (sessionExercises.length >= 50) {
+      showAlert('Session Limit', 'A single workout session can include up to 50 exercises.');
+      return;
+    }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const activeMap = latestHistoryMap || historyByExerciseId;
     const isCompound = inferIsCompound(ex);
@@ -995,7 +999,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
 
   const handleCreateCustomExercise = async (overrideName) => {
     const rawTitle = typeof overrideName === 'string' ? overrideName : customName;
-    const trimmedName = String(rawTitle || '').trim();
+    const trimmedName = String(rawTitle || '').trim().slice(0, 80);
     if (!trimmedName || creatingCustom) {
       showAlert('Exercise Name', 'Enter a valid name for your custom exercise.');
       return;
@@ -1044,11 +1048,15 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   const updateSet = useCallback((exIdx, setIdx, field, val) => {
     let sanitized = '';
     if (field === 'reps') {
-      sanitized = val.replace(/[^0-9]/g, '');
+      const digits = val.replace(/[^0-9]/g, '').slice(0, 4);
+      const num = parseInt(digits, 10);
+      sanitized = digits && Number.isFinite(num) && num > 1000 ? '1000' : digits;
     } else {
-      const normalized = val.replace(/,/g, '.').replace(/[^0-9.]/g, '');
+      const normalized = val.replace(/,/g, '.').replace(/[^0-9.]/g, '').slice(0, 7);
       const parts = normalized.split('.');
-      sanitized = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : normalized;
+      const merged = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : normalized;
+      const num = parseFloat(merged);
+      sanitized = merged && Number.isFinite(num) && num > 1500 ? '1500' : merged;
     }
 
     setSessionExercises((prev) =>
@@ -1066,7 +1074,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setSessionExercises((prev) =>
       prev.map((ex, i) => {
-        if (i !== exIdx) return ex;
+        if (i !== exIdx || ex.sets.length >= 50) return ex;
         const lastSet = ex.sets[ex.sets.length - 1];
         return {
           ...ex,
@@ -1369,11 +1377,11 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
             workout_id: isValidUuid(resolvedTemplateId) ? resolvedTemplateId : null,
             started_at: startD.toISOString(),
             completed_at: endD.toISOString(),
-            duration_seconds: durSeconds,
+            duration_seconds: Math.min(86400, Math.max(0, durSeconds)),
             status: 'completed',
-            notes: sessionNotes.trim(),
+            notes: sessionNotes.trim().slice(0, 1000),
             feeling,
-            calories_burned: parseInt(calories, 10) || 0,
+            calories_burned: Math.min(25000, Math.max(0, parseInt(calories, 10) || 0)),
           })
           .select()
           .single(),
@@ -2012,8 +2020,11 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
               keyExtractor={(item) => String(item.id)}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
+              removeClippedSubviews={Platform.OS === 'android'}
+              updateCellsBatchingPeriod={16}
               initialNumToRender={16}
               maxToRenderPerBatch={20}
+              windowSize={7}
               contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }}
               renderItem={({ item: ex }) => {
                 const primaryMuscle = ex.muscle_groups?.[0] || ex.category || 'strength';

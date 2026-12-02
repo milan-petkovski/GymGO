@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   RefreshControl,
   Linking,
+  Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -170,8 +171,11 @@ export default function HistoryScreen({ navigation }) {
         .eq('user_id', user.id);
 
       if (dayFilter?.day) {
+        const dayStartIso = startOfDay(dayFilter.day).toISOString();
+        const effectiveStartIso =
+          !freshIsPremium && dayStartIso < activeLimit ? activeLimit : dayStartIso;
         query = query
-          .gte('started_at', startOfDay(dayFilter.day).toISOString())
+          .gte('started_at', effectiveStartIso)
           .lte('started_at', endOfDay(dayFilter.day).toISOString());
       } else {
         query = query.gte('started_at', activeLimit);
@@ -234,6 +238,10 @@ export default function HistoryScreen({ navigation }) {
 
   const handleToggleDayFilter = (d) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (!isPremium && d?.day && endOfDay(d.day).getTime() < subDays(new Date(), 7).getTime()) {
+      navigation.navigate('Premium');
+      return;
+    }
     const isSame = selectedDay && isSameDay(selectedDay.day, d.day);
     const nextDay = isSame ? null : d;
     setSelectedDay(nextDay);
@@ -518,6 +526,8 @@ export default function HistoryScreen({ navigation }) {
           renderItem={renderItem}
           keyExtractor={(item) => item.id}
           showsVerticalScrollIndicator={false}
+          removeClippedSubviews={Platform.OS === 'android'}
+          updateCellsBatchingPeriod={16}
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={7}

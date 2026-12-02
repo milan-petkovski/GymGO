@@ -17,6 +17,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
+import { fetchPublicProfileCards } from '../services/publicProfilesService';
 import {
   Search,
   Star,
@@ -137,17 +138,7 @@ export default function TrainersScreen({ navigation }) {
           : Promise.resolve({ data: null }),
         supabase
           .from('trainer_profiles')
-          .select(
-            `
-            *,
-            profiles:user_id (
-              first_name,
-              last_name,
-              avatar_url,
-              is_verified
-            )
-          `
-          )
+          .select('*')
           .eq('is_active', true),
         supabase.from('training_programs').select('id, trainer_id').eq('is_active', true),
       ]);
@@ -163,7 +154,13 @@ export default function TrainersScreen({ navigation }) {
         );
       }
 
-      const trainersData = trainersRes.data || [];
+      const rawTrainersData = trainersRes.data || [];
+      const trainerUserIds = rawTrainersData.map((t) => t.user_id).filter(Boolean);
+      const trainerCardsMap = await fetchPublicProfileCards(trainerUserIds);
+      const trainersData = rawTrainersData.map((t) => ({
+        ...t,
+        profiles: trainerCardsMap.get(t.user_id) || null,
+      }));
       const allPrograms = programsRes.data || [];
 
       const programCountsByTrainer = {};

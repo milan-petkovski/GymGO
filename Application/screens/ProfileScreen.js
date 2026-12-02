@@ -81,7 +81,12 @@ import {
   syncSmartNotifications,
   sendTestSmartNotification,
   inferPreferredWorkoutHour,
+  cancelAllSmartNotifications,
 } from '../services/smartNotifications';
+import { fetchPublicProfileCards } from '../services/publicProfilesService';
+import { resetBillingSession } from '../services/billingService';
+import { purgeAllUserLocalData } from '../services/secureStorage';
+import { useOnboardingStore } from '../store/useOnboardingStore';
 
 const REMINDER_SLOTS = [
   { id: 'auto', label: 'Auto', hour: null, minute: 30 },
@@ -296,28 +301,24 @@ export default function ProfileScreen({ navigation }) {
           .limit(30),
         supabase
           .from('bookings')
-          .select(
-            'trainer_id, trainer_profiles(specializations, profiles(first_name, last_name, avatar_url))'
-          )
+          .select('trainer_id, trainer_profiles(user_id, specializations)')
           .eq('user_id', user.id)
           .not('trainer_id', 'is', null),
         supabase
           .from('workout_sessions')
-          .select(
-            'trainer_id, trainer_profiles(specializations, profiles(first_name, last_name, avatar_url))'
-          )
+          .select('trainer_id, trainer_profiles(user_id, specializations)')
           .eq('user_id', user.id)
           .eq('is_pt_session', true)
           .not('trainer_id', 'is', null),
         supabase
           .from('user_purchases')
           .select(
-            'program_id, training_programs(trainer_id, trainer_profiles(specializations, profiles(first_name, last_name, avatar_url)))'
+            'program_id, training_programs(trainer_id, trainer_profiles(user_id, specializations))'
           )
           .eq('user_id', user.id),
         supabase
           .from('training_programs')
-          .select('*, trainer_profiles(profiles(first_name, last_name))')
+          .select('*, trainer_profiles(user_id)')
           .eq('is_active', true),
       ]);
 
@@ -360,8 +361,31 @@ export default function ProfileScreen({ navigation }) {
         results[4]?.status === 'fulfilled' ? results[4].value?.data || [] : [];
       const purchasesData =
         results[5]?.status === 'fulfilled' ? results[5].value?.data || [] : [];
-      const allActivePrograms =
+      const rawAllActivePrograms =
         results[6]?.status === 'fulfilled' ? results[6].value?.data || [] : [];
+
+      const trainerCardUserIds = [
+        ...bookingsData.map((item) => item?.trainer_profiles?.user_id).filter(Boolean),
+        ...ptSessionsData.map((item) => item?.trainer_profiles?.user_id).filter(Boolean),
+        ...purchasesData
+          .map((item) => item?.training_programs?.trainer_profiles?.user_id)
+          .filter(Boolean),
+        ...rawAllActivePrograms.map((prog) => prog?.trainer_profiles?.user_id).filter(Boolean),
+      ];
+      const trainerCardsMap =
+        trainerCardUserIds.length > 0
+          ? await fetchPublicProfileCards(trainerCardUserIds)
+          : new Map();
+
+      const allActivePrograms = rawAllActivePrograms.map((prog) => ({
+        ...prog,
+        trainer_profiles: prog.trainer_profiles
+          ? {
+              ...prog.trainer_profiles,
+              profiles: trainerCardsMap.get(prog.trainer_profiles.user_id) || null,
+            }
+          : null,
+      }));
 
       let totalVolume = 0;
       safeSessions.forEach((s) => {
@@ -402,12 +426,15 @@ export default function ProfileScreen({ navigation }) {
       const processItem = (trainerId, trainerProfile) => {
         if (trainerId && trainerProfile && !seenIds.has(trainerId)) {
           seenIds.add(trainerId);
+          const card = trainerProfile.user_id
+            ? trainerCardsMap.get(trainerProfile.user_id)
+            : null;
           uniqueTrainers.push({
             id: trainerId,
-            name: `${trainerProfile.profiles?.first_name || 'Trainer'} ${trainerProfile.profiles?.last_name || ''}`.trim(),
+            name: `${card?.first_name || 'Trainer'} ${card?.last_name || ''}`.trim(),
             specialty: trainerProfile.specializations?.[0] || 'Fitness Specialist',
             image:
-              trainerProfile.profiles?.avatar_url ||
+              card?.avatar_url ||
               'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=400&q=80',
             status: 'Active',
           });
@@ -753,6 +780,15 @@ export default function ProfileScreen({ navigation }) {
         return;
       }
 
+      // Reject > 5 MB payloads BEFORE allocating decoded Uint8Array buffer in RAM
+      if (
+        (Number(asset.fileSize) > 0 && Number(asset.fileSize) > 5 * 1024 * 1024) ||
+        asset.base64.length > 7000000
+      ) {
+        showToast('Image must be smaller than 5 MB', 'error');
+        return;
+      }
+
       setUploadingAvatar(true);
       const user = await getAuthenticatedUser();
       if (!user) {
@@ -760,7 +796,18 @@ export default function ProfileScreen({ navigation }) {
       }
 
       const byteArray = decodeBase64ToUint8Array(asset.base64);
-      const filePath = `${user.id}/avatar_${Date.now()}.jpg`;
+      if (byteArray.byteLength > 5 * 1024 * 1024) {
+        showToast('Image must be smaller than 5 MB', 'error');
+        return;
+      }
+
+      const fileName = `avatar_${Date.now()}.jpg`;
+      const filePath = `${user.id}/${fileName}`;
+
+      // List previous avatar files so we can clean up stale files after upload
+      const { data: existingFiles } = await supabase.storage
+        .from('avatars')
+        .list(user.id, { limit: 20 });
 
       const { error: uploadError } = await supabase.storage
         .from('avatars')
@@ -770,6 +817,16 @@ export default function ProfileScreen({ navigation }) {
         });
 
       if (uploadError) throw uploadError;
+
+      if (Array.isArray(existingFiles) && existingFiles.length > 0) {
+        const stalePaths = existingFiles
+          .map((item) => item?.name)
+          .filter((name) => name && name !== fileName)
+          .map((name) => `${user.id}/${name}`);
+        if (stalePaths.length > 0) {
+          await supabase.storage.from('avatars').remove(stalePaths).catch(() => {});
+        }
+      }
 
       const { data: publicUrlData } = supabase.storage
         .from('avatars')
@@ -805,15 +862,46 @@ export default function ProfileScreen({ navigation }) {
       const user = await getAuthenticatedUser();
       if (!user) return;
 
+      const cleanFirst = editData.first_name.trim().slice(0, 60);
+      const cleanLast = editData.last_name.trim().slice(0, 60);
+      if (!cleanFirst || !cleanLast) {
+        showToast('First and last name are required', 'error');
+        return;
+      }
+
       const parsedHeight = parseFloat(String(editData.height_cm).replace(',', '.'));
       const parsedWeight = parseFloat(String(editData.weight_kg).replace(',', '.'));
 
+      let validatedHeight = null;
+      if (String(editData.height_cm || '').trim() !== '') {
+        if (!Number.isFinite(parsedHeight) || parsedHeight < 100 || parsedHeight > 250) {
+          showToast('Height must be between 100 and 250 cm', 'error');
+          return;
+        }
+        validatedHeight = Math.round(parsedHeight);
+      }
+
+      let validatedWeight = null;
+      if (String(editData.weight_kg || '').trim() !== '') {
+        if (!Number.isFinite(parsedWeight) || parsedWeight < 20 || parsedWeight > 350) {
+          showToast('Weight must be between 20 and 350 kg', 'error');
+          return;
+        }
+        validatedWeight = Number(parsedWeight.toFixed(1));
+      }
+
+      const rawAvatar = editData.avatar_url.trim();
+      if (rawAvatar && (rawAvatar.length > 500 || !rawAvatar.startsWith('https://'))) {
+        showToast('Avatar URL must be a valid HTTPS URL', 'error');
+        return;
+      }
+
       const updates = {
-        first_name: editData.first_name.trim(),
-        last_name: editData.last_name.trim(),
-        height_cm: Number.isFinite(parsedHeight) && parsedHeight > 0 ? parsedHeight : null,
-        weight_kg: Number.isFinite(parsedWeight) && parsedWeight > 0 ? parsedWeight : null,
-        avatar_url: editData.avatar_url.trim(),
+        first_name: cleanFirst,
+        last_name: cleanLast,
+        height_cm: validatedHeight,
+        weight_kg: validatedWeight,
+        avatar_url: rawAvatar || null,
         updated_at: new Date().toISOString(),
       };
 
@@ -857,7 +945,7 @@ export default function ProfileScreen({ navigation }) {
 
       const roundedWeight = Number(parsedWeight.toFixed(1));
       const todayDate = getTodayDateString();
-      const noteValue = weightNotes.trim() || 'Logged from Profile';
+      const noteValue = weightNotes.trim().slice(0, 240) || 'Logged from Profile';
 
       const [measRes, profRes] = await Promise.all([
         supabase.from('body_measurements').insert({
@@ -904,8 +992,17 @@ export default function ProfileScreen({ navigation }) {
   };
 
   const handleSignOut = async () => {
-    await supabase.auth.signOut();
+    const user = await getAuthenticatedUser();
+    const uid = user?.id || profile?.id || null;
     setShowSignOutModal(false);
+
+    await Promise.allSettled([
+      cancelAllSmartNotifications(uid),
+      resetBillingSession(),
+      purgeAllUserLocalData(uid),
+    ]);
+    useOnboardingStore.getState().reset();
+    await supabase.auth.signOut();
   };
 
   const handleDeleteAccount = async () => {
@@ -914,9 +1011,31 @@ export default function ProfileScreen({ navigation }) {
     try {
       setDeletingAccount(true);
       const user = await getAuthenticatedUser();
+      const uid = user?.id || profile?.id || null;
+
+      // Remove user's uploaded avatar files via Storage API prior to account deletion
+      if (uid) {
+        try {
+          const { data: avatarFiles } = await supabase.storage
+            .from('avatars')
+            .list(uid, { limit: 100 });
+          if (Array.isArray(avatarFiles) && avatarFiles.length > 0) {
+            const paths = avatarFiles
+              .map((item) => item?.name)
+              .filter(Boolean)
+              .map((name) => `${uid}/${name}`);
+            if (paths.length > 0) {
+              await supabase.storage.from('avatars').remove(paths);
+            }
+          }
+        } catch {
+          // Non-fatal if bucket folder is already empty
+        }
+      }
+
       const { error } = await supabase.rpc('delete_own_account');
 
-      if (error && user?.id) {
+      if (error && uid) {
         await Promise.allSettled([
           supabase
             .from('profiles')
@@ -932,15 +1051,14 @@ export default function ProfileScreen({ navigation }) {
               city: null,
               zip_code: null,
               is_active: false,
-              is_premium: false,
               google_fit_connected: false,
               updated_at: new Date().toISOString(),
             })
-            .eq('id', user.id),
+            .eq('id', uid),
           supabase
             .from('fitness_goals')
             .update({ is_active: false, updated_at: new Date().toISOString() })
-            .eq('user_id', user.id),
+            .eq('user_id', uid),
           supabase
             .from('user_integrations')
             .update({
@@ -949,9 +1067,16 @@ export default function ProfileScreen({ navigation }) {
               metadata: {},
               updated_at: new Date().toISOString(),
             })
-            .eq('user_id', user.id),
+            .eq('user_id', uid),
         ]);
       }
+
+      await Promise.allSettled([
+        cancelAllSmartNotifications(uid),
+        resetBillingSession(),
+        purgeAllUserLocalData(uid),
+      ]);
+      useOnboardingStore.getState().reset();
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setShowDeleteAccountModal(false);
@@ -2005,7 +2130,7 @@ export default function ProfileScreen({ navigation }) {
               </View>
 
               <View className="items-center">
-                <Text className="text-gray-400 font-bold text-[10px] mb-1">Version 1.0.1</Text>
+                <Text className="text-gray-400 font-bold text-[10px] mb-1">Version 1.0.2</Text>
                 <Text className="text-gray-400 font-bold text-[10px]">
                   Copyright 2026 milanwebportal.com
                 </Text>
