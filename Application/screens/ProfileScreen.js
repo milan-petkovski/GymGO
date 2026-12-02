@@ -681,11 +681,16 @@ export default function ProfileScreen({ navigation }) {
     try {
       setSendingTestNotif(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-      const ok = await sendTestSmartNotification();
-      if (ok) {
-        showToast('Test notification arriving in 2s', 'success');
+      const res = await sendTestSmartNotification();
+      if (res?.ok) {
+        showToast(
+          res.immediate ? 'Test notification sent!' : 'Test notification arriving in 2s',
+          'success'
+        );
+      } else if (res?.reason === 'permission') {
+        showToast('Allow notification permissions in Android settings', 'error');
       } else {
-        showToast('Allow notification permissions first', 'error');
+        showToast('Unable to schedule test notification on this device', 'error');
       }
     } catch {
       showToast('Unable to schedule test notification', 'error');
@@ -1279,32 +1284,50 @@ export default function ProfileScreen({ navigation }) {
                   </View>
                 </View>
 
-                <View className="bg-white/70 rounded-2xl p-4 flex-row items-center justify-between mt-2">
-                  <View className="items-center flex-1">
-                    <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">
+                <View className="flex-row mt-2" style={{ gap: 10 }}>
+                  <View className="flex-1 bg-white rounded-2xl py-3.5 px-2.5 items-center border border-green-100">
+                    <Text className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5" numberOfLines={1}>
                       Steps
                     </Text>
-                    <Text className="text-xl font-black text-gray-900">
+                    <Text
+                      className="text-lg font-black text-gray-900"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                    >
                       {Number(healthConnectData.daily_steps || 0).toLocaleString()}
                     </Text>
+                    <Text className="text-[9px] font-bold text-green-600 mt-0.5">today</Text>
                   </View>
-                  <View className="w-[1px] h-12 bg-gray-200" />
-                  <View className="items-center flex-1">
-                    <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">
+
+                  <View className="flex-1 bg-white rounded-2xl py-3.5 px-2.5 items-center border border-green-100">
+                    <Text className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5" numberOfLines={1}>
                       Calories
                     </Text>
-                    <Text className="text-xl font-black text-gray-900">
-                      {Number(healthConnectData.daily_calories || 0)}
+                    <Text
+                      className="text-lg font-black text-gray-900"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                    >
+                      {Number(healthConnectData.daily_calories || 0).toLocaleString()}
                     </Text>
+                    <Text className="text-[9px] font-bold text-green-600 mt-0.5">kcal</Text>
                   </View>
-                  <View className="w-[1px] h-12 bg-gray-200" />
-                  <View className="items-center flex-1">
-                    <Text className="text-xs font-black text-gray-400 uppercase tracking-widest mb-2">
+
+                  <View className="flex-1 bg-white rounded-2xl py-3.5 px-2.5 items-center border border-green-100">
+                    <Text className="text-[9px] font-black text-gray-400 uppercase tracking-widest mb-1.5" numberOfLines={1}>
                       Distance
                     </Text>
-                    <Text className="text-xl font-black text-gray-900">
-                      {Number(healthConnectData.daily_distance || 0).toFixed(2)} km
+                    <Text
+                      className="text-lg font-black text-gray-900"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                    >
+                      {Number(healthConnectData.daily_distance || 0).toFixed(2)}
                     </Text>
+                    <Text className="text-[9px] font-bold text-green-600 mt-0.5">km</Text>
                   </View>
                 </View>
 
@@ -1585,6 +1608,11 @@ export default function ProfileScreen({ navigation }) {
               )}
             </View>
           </FadeInView>
+
+          {/* BANNER AD BELOW HEALTH CONNECT & SMART ALERTS */}
+          <View className="px-6 mt-5">
+            <AdBanner isPremium={isPremium} />
+          </View>
 
           {/* PREMIUM UPGRADE BANNER */}
           {!isPremium && (

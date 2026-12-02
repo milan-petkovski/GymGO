@@ -69,12 +69,12 @@ function getNotificationsModule() {
 }
 
 async function ensureSmartNotificationReady(Notifications, askIfNeeded = false) {
-  try {
-    if (
-      Platform.OS === 'android' &&
-      !channelReady &&
-      typeof Notifications.setNotificationChannelAsync === 'function'
-    ) {
+  if (
+    Platform.OS === 'android' &&
+    !channelReady &&
+    typeof Notifications.setNotificationChannelAsync === 'function'
+  ) {
+    try {
       await Notifications.setNotificationChannelAsync(SMART_CHANNEL_ID, {
         name: 'Smart Coach Reminders',
         importance: Notifications.AndroidImportance?.HIGH ?? 4,
@@ -85,16 +85,20 @@ async function ensureSmartNotificationReady(Notifications, askIfNeeded = false) 
         lockscreenVisibility: Notifications.AndroidNotificationVisibility?.PUBLIC ?? 1,
       });
       channelReady = true;
+    } catch {
+      // Non-fatal: continue to permission check even if channel creation fails
     }
+  }
 
+  try {
     if (typeof Notifications.getPermissionsAsync === 'function') {
       const existing = await Notifications.getPermissionsAsync();
-      if (existing?.status === 'granted') {
+      if (existing?.granted === true || existing?.status === 'granted') {
         return true;
       }
       if (askIfNeeded && typeof Notifications.requestPermissionsAsync === 'function') {
         const requested = await Notifications.requestPermissionsAsync();
-        return requested?.status === 'granted';
+        return requested?.granted === true || requested?.status === 'granted';
       }
       return false;
     }
@@ -413,29 +417,39 @@ export async function syncSmartNotifications(context = {}) {
 
 export async function sendTestSmartNotification() {
   const Notifications = getNotificationsModule();
-  if (!Notifications) return false;
+  if (!Notifications) return { ok: false, reason: 'unsupported' };
 
   const granted = await ensureSmartNotificationReady(Notifications, true);
-  if (!granted) return false;
+  if (!granted) return { ok: false, reason: 'permission' };
+
+  const content = {
+    title: 'GymGO Smart Coach Active',
+    body: 'Smart workout, hydration, and muscle recovery alerts are configured for your schedule.',
+    sound: true,
+    color: '#FF5722',
+    data: { source: 'gymgo_smart', category: 'smart_test' },
+  };
 
   try {
     const triggerType = Notifications.SchedulableTriggerInputTypes?.TIME_INTERVAL || 'timeInterval';
     await Notifications.scheduleNotificationAsync({
-      content: {
-        title: 'GymGO Smart Coach Active',
-        body: 'Smart workout, hydration, and muscle recovery alerts are configured for your schedule.',
-        sound: true,
-        color: '#FF5722',
-        data: { source: 'gymgo_smart', category: 'smart_test' },
-      },
+      content,
       trigger:
         Platform.OS === 'android'
           ? { type: triggerType, seconds: 2, channelId: SMART_CHANNEL_ID, repeats: false }
           : { type: triggerType, seconds: 2, repeats: false },
     });
-    return true;
+    return { ok: true, immediate: false };
   } catch {
-    return false;
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content,
+        trigger: Platform.OS === 'android' ? { channelId: SMART_CHANNEL_ID } : null,
+      });
+      return { ok: true, immediate: true };
+    } catch {
+      return { ok: false, reason: 'schedule_error' };
+    }
   }
 }
 

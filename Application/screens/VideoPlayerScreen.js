@@ -382,10 +382,11 @@ export default function VideoPlayerScreen({ navigation, route }) {
               opacity: successAnim,
               transform: [{ scale: successScale }],
               alignItems: 'center',
-              paddingHorizontal: 36,
+              paddingHorizontal: 32,
+              width: '100%',
             }}
           >
-            <View className="bg-[#FF5722]/15 h-28 w-28 rounded-full items-center justify-center mb-8 border border-[#FF5722]/30">
+            <View className="bg-[#FF5722]/15 h-28 w-28 rounded-full items-center justify-center mb-7 border border-[#FF5722]/30">
               <Trophy color="#FF5722" size={56} />
             </View>
 
@@ -396,19 +397,61 @@ export default function VideoPlayerScreen({ navigation, route }) {
               </Text>
             </View>
 
-            <Text className="text-white text-4xl font-black text-center tracking-tighter mb-4">
+            <Text className="text-white text-4xl font-black text-center tracking-tighter mb-3">
               Session Finished!
             </Text>
-            <Text className="text-white/50 text-center font-medium leading-6 mb-12">
+            <Text className="text-white/55 text-center font-medium leading-6 mb-9 px-2">
               You have completed all episodes in {program?.title || 'this program'}. Great discipline!
             </Text>
 
-            <TouchableOpacity activeOpacity={0.85} 
-              onPress={() => navigation.goBack()}
-              className="bg-[#FF5722] px-12 py-5 rounded-[24px] w-full items-center"
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => {
+                setShowSuccess(false);
+                if (player) {
+                  player.currentTime = 0;
+                  player.play();
+                }
+              }}
+              className="bg-white/10 border border-white/15 px-6 py-4 rounded-[22px] w-full flex-row items-center justify-center mb-3"
             >
-              <Text className="text-white font-black uppercase tracking-[3px] text-xs">
-                Back to Trainer Profile
+              <RotateCcw color="white" size={16} />
+              <Text className="text-white font-black uppercase tracking-[2px] text-xs text-center ml-2.5">
+                Watch Again
+              </Text>
+            </TouchableOpacity>
+
+            {playlist.length > 1 && (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  setShowSuccess(false);
+                  setCountdown(null);
+                  if (currentIndex === 0) {
+                    if (player) {
+                      player.currentTime = 0;
+                      player.play();
+                    }
+                  } else {
+                    setCurrentIndex(0);
+                  }
+                }}
+                className="bg-white/5 border border-white/10 px-6 py-4 rounded-[22px] w-full flex-row items-center justify-center mb-3"
+              >
+                <Play color="#FF5722" size={15} fill="#FF5722" />
+                <Text className="text-white/90 font-black uppercase tracking-[2px] text-xs text-center ml-2.5">
+                  Restart From Episode 1
+                </Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => navigation.goBack()}
+              className="bg-[#FF5722] px-6 py-5 rounded-[22px] w-full items-center justify-center"
+            >
+              <Text className="text-white font-black uppercase tracking-[2.5px] text-xs text-center">
+                Back to Course
               </Text>
             </TouchableOpacity>
           </Animated.View>
@@ -619,14 +662,29 @@ export default function VideoPlayerScreen({ navigation, route }) {
               </View>
             </View>
 
-            {playlist.length > 1 && (
-              <TouchableOpacity activeOpacity={0.85}
-                onPress={() => setShowEpisodes(true)}
-                className="bg-[#FF5722] w-11 h-11 rounded-full items-center justify-center"
+            <View className="flex-row items-center">
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  if (player) {
+                    player.currentTime = 0;
+                    player.play();
+                  }
+                }}
+                className="bg-white/10 border border-white/15 w-11 h-11 rounded-full items-center justify-center mr-2"
               >
-                <ListMusic color="white" size={18} />
+                <RotateCcw color="white" size={17} />
               </TouchableOpacity>
-            )}
+
+              {playlist.length > 1 && (
+                <TouchableOpacity activeOpacity={0.85}
+                  onPress={() => setShowEpisodes(true)}
+                  className="bg-[#FF5722] w-11 h-11 rounded-full items-center justify-center"
+                >
+                  <ListMusic color="white" size={18} />
+                </TouchableOpacity>
+              )}
+            </View>
           </View>
         </View>
       </View>

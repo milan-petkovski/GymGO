@@ -553,6 +553,10 @@ export default function HistoryScreen({ navigation }) {
                 {renderHeatmap()}
               </FadeInView>
 
+              <FadeInView delay={130} trigger={headerRefreshKey} ready={!loading}>
+                <AdBanner isPremium={isPremium} extraClass="mt-4 mb-2" />
+              </FadeInView>
+
               <FadeInView delay={140} trigger={headerRefreshKey} ready={!loading}>
                 <View className="flex-row items-center justify-between mb-4 mt-2">
                   <Text className="text-2xl font-black text-gray-900 tracking-tight flex-1 pr-3" numberOfLines={1}>
