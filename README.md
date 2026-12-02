@@ -34,7 +34,7 @@
   </p>
 
   <p>
-    <b>Performance Tier:</b> Smart Overload Engine | Expo 54 + RN 0.81 | Real-Time Cloud Sync | 120Hz Native Animations
+    <b>Performance Tier:</b> Smart Overload Engine | Offline-First Sync | Expo 54 + RN 0.81 | Real-Time Cloud Sync | 120Hz Native Animations
   </p>
 </div>
 
@@ -65,7 +65,7 @@
 | Platform                | Deployment State | Target Architecture                                                                                                              |
 | :---------------------- | :--------------: | :------------------------------------------------------------------------------------------------------------------------------- |
 | **Official Web Portal** |     **Live**     | Static Vite 8 bundle deployed on Netlify Edge ([gymgo.milanwebportal.com](https://gymgo.milanwebportal.com))                     |
-| **Android Application** |  **v1.0 Ready**  | Expo 54 + React Native 0.81 (`com.milanwebportal.gymgo`) with Google Health Connect, RevenueCat, Promo Codes, and AdMob support |
+| **Android Application** | **v1.0.4 (Closed Testing)** | Expo 54 + React Native 0.81 (`com.milanwebportal.gymgo`) with Offline-First sync, Google Health Connect, RevenueCat, Promo Codes, and AdMob support |
 | **iOS Application**     |     Planned      | Expo 54 universal architecture with Apple HealthKit compatibility                                                                |
 
 ---
@@ -76,6 +76,7 @@
 - **255+ Food Macro Database &amp; Adaptive TDEE**: Fast meal logging across 255+ verified foods with adaptive TDEE calorie budgeting and protein, carb, and fat tracking.
 - **Muscle Recovery &amp; Performance Analytics**: Weekly volume distribution, muscle fatigue readiness indicators, body measurement tracking, and historical progression charts.
 - **Native HD Exercise Playback**: Smooth hardware-accelerated demonstration playback powered by `expo-video`.
+- **Offline-First Resilience &amp; Sync Queue**: Full workout logging, macro tracking, and routine execution without an active internet connection, with resilient local persistence and automatic cloud reconciliation once connectivity returns.
 - **Real-Time Cloud Synchronization**: Profile, workout, routine, and nutrition synchronization backed by Supabase PostgreSQL, Auth, and Row Level Security (RLS), including instant in-app account deletion.
 - **Flexible Monetization &amp; Entitlements**: Integrated RevenueCat Google Play subscriptions, promotional code redemption, and Google AdMob support for free-tier users.
 - **Serverless Web Support &amp; Compliance**: Direct Supabase REST `support_tickets` intake on both the Support page and the floating Quick Support widget, with full Google Play Data Deletion compliance.
@@ -175,6 +176,11 @@ GymGO/
 3. Configure `.env` with your public Supabase, RevenueCat, and AdMob keys, then start Expo:
    ```bash
    npx expo start
+   ```
+4. Run TypeScript checks and unit tests (Smart Overload Engine & offline sync):
+   ```bash
+   npm run typecheck
+   npm test
    ```
 
 ### Official Website (`Website/`)
