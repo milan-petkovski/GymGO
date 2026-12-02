@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Linking,
   RefreshControl,
+  AppState,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -43,11 +44,28 @@ import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
 import FoodLogModal from '../components/FoodLogModal';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
+import { safeOpenUrl } from '../utils/linking';
 import { calculateNutritionTargets, generateSmartRoutine } from '../services/smartEngine';
 import { mergeTemplatesWithCatalog } from '../data/workoutCatalog';
 import { FOOD_DATABASE_COUNT } from '../data/foodDatabase';
 import { loadActiveWorkoutDraft, clearActiveWorkoutDraft } from '../services/activeWorkoutStorage';
 import { syncSmartNotifications } from '../services/smartNotifications';
+import {
+  readOfflineCache,
+  writeOfflineCache,
+  writeEntitlementCache,
+} from '../services/offlineCache';
+import {
+  enqueueOfflineAction,
+  getPendingOverlay,
+  createOfflineId,
+  flushOfflineQueue,
+} from '../services/offlineQueue';
+import {
+  isNetworkError,
+  onOfflineSyncComplete,
+  useNetworkStore,
+} from '../services/networkService';
 
 function getTemplatePreviewText(template) {
   const workoutExercises = template?.workout_exercises || [];
@@ -120,17 +138,110 @@ export default function TrainingScreen({ navigation }) {
   // Modals State
   const [showMusicModal, setShowMusicModal] = useState(false);
   const [showFoodModal, setShowFoodModal] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+  const toastTimerRef = useRef(null);
+
+  const showQuickToast = useCallback((msg) => {
+    if (!msg) return;
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const fetchData = useCallback(async (isInitial = false) => {
-    if (isInitial && !hasLoadedOnceRef.current) setLoading(true);
     try {
       const user = await getAuthenticatedUser();
       if (!user) return;
       setCurrentUserId(user.id);
 
       const today = startOfDay(new Date());
+      const todayStartMs = today.getTime();
+      const todayDateKey = format(today, 'yyyy-MM-dd');
       const todayIso = today.toISOString();
       const sevenDaysAgoIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      const applyCachedSnapshot = (cached, overlay) => {
+        if (!cached) return false;
+        const isSameDay = cached.dateKey === todayDateKey;
+        const baseMeals = isSameDay ? cached.meals || [] : [];
+        const pendingMealsFormatted = (overlay?.pendingMealsToday || []).map((m) => ({
+          ...m,
+          time: m.logged_at ? format(new Date(m.logged_at), 'HH:mm') : format(new Date(), 'HH:mm'),
+        }));
+        const mergedMeals = [...pendingMealsFormatted, ...baseMeals].filter(
+          (m) => !overlay?.deletedMealIds?.has(m.id)
+        );
+        const totals = summarizeMealsTotals(mergedMeals);
+        const baseWater = isSameDay ? Number(cached.stats?.waterIntake) || 0 : 0;
+        const baseBurned = isSameDay ? Number(cached.stats?.todayCalories) || 0 : 0;
+        const pendingTodayBurned = (overlay?.pendingWorkouts || [])
+          .filter((w) => w.started_at && new Date(w.started_at).getTime() >= todayStartMs)
+          .reduce((acc, w) => acc + (Number(w.calories_burned) || 0), 0);
+
+        const mergedTemplates = [
+          ...(overlay?.pendingRoutines || []),
+          ...(cached.templates || []),
+        ].filter((t) => !overlay?.deletedRoutineIds?.has(t.id));
+
+        setIsPremium(Boolean(cached.isPremium));
+        setTemplates(mergedTemplates.length > 0 ? mergedTemplates : mergeTemplatesWithCatalog([]));
+        if (cached.smartRoutine) setSmartRoutine(cached.smartRoutine);
+        setMeals(mergedMeals);
+        setStats({
+          ...(cached.stats || {}),
+          todayCalories: baseBurned + pendingTodayBurned,
+          todayIntake: totals.todayIntake,
+          protein: totals.protein,
+          carbs: totals.carbs,
+          fats: totals.fats,
+          waterIntake: baseWater + (Number(overlay?.pendingWaterTodayMl) || 0),
+        });
+        return true;
+      };
+
+      const overlayBefore = await getPendingOverlay(user.id, todayStartMs);
+      const cachedTraining = await readOfflineCache(user.id, 'training');
+      const hydrated = !hasLoadedOnceRef.current && applyCachedSnapshot(cachedTraining, overlayBefore);
+
+      if (hydrated) {
+        setLoading(false);
+        hasLoadedOnceRef.current = true;
+      } else if (isInitial && !hasLoadedOnceRef.current) {
+        setLoading(true);
+      }
+
+      if (!useNetworkStore.getState().isOnline) {
+        if (cachedTraining) {
+          applyCachedSnapshot(cachedTraining, overlayBefore);
+        } else {
+          // Even without prior cache, built-in templates and pending meals/water work offline
+          const pendingMealsFormatted = (overlayBefore.pendingMealsToday || []).map((m) => ({
+            ...m,
+            time: m.logged_at ? format(new Date(m.logged_at), 'HH:mm') : format(new Date(), 'HH:mm'),
+          }));
+          const totals = summarizeMealsTotals(pendingMealsFormatted);
+          setTemplates([
+            ...(overlayBefore.pendingRoutines || []),
+            ...mergeTemplatesWithCatalog([]),
+          ]);
+          setMeals(pendingMealsFormatted);
+          setStats((prev) => ({
+            ...prev,
+            todayIntake: totals.todayIntake,
+            protein: totals.protein,
+            carbs: totals.carbs,
+            fats: totals.fats,
+            waterIntake: overlayBefore.pendingWaterTodayMl || 0,
+          }));
+        }
+        return;
+      }
 
       const results = await Promise.allSettled([
         supabase.from('profiles').select('*').eq('id', user.id).single(),
@@ -181,13 +292,26 @@ export default function TrainingScreen({ navigation }) {
         hydrationData,
       ] = results.map((r) => (r.status === 'fulfilled' ? r.value.data : null));
 
-      if (profile) {
-        setIsPremium(
-          Boolean(profile.is_premium || profile.role === 'trainer' || profile.role === 'admin')
-        );
+      if (!profile) {
+        if (cachedTraining) {
+          applyCachedSnapshot(cachedTraining, overlayBefore);
+        }
+        return;
       }
 
-      const latestWeight = measurements?.[0]?.weight_kg || profile?.weight_kg || 80;
+      const overlay = await getPendingOverlay(user.id, todayStartMs);
+
+      const premiumStatus = Boolean(
+        profile.is_premium || profile.role === 'trainer' || profile.role === 'admin'
+      );
+      setIsPremium(premiumStatus);
+
+      const latestWeight =
+        overlay.latestWeightEntry?.weight_kg ||
+        overlay.pendingProfilePatch?.weight_kg ||
+        measurements?.[0]?.weight_kg ||
+        profile?.weight_kg ||
+        80;
       const profileWithLatestWeight = { ...(profile || {}), weight_kg: latestWeight };
       const goalType = activeGoals?.[0]?.type || profile?.goal || 'muscle_gain';
 
@@ -197,11 +321,19 @@ export default function TrainingScreen({ navigation }) {
         measurements || []
       );
 
-      const templatesList = mergeTemplatesWithCatalog(templatesData || []);
-      const normalizedRecentSessions = (recentSessionsData || []).map((s) => ({
-        ...s,
-        template_id: s.workout_id || null,
-      }));
+      const serverTemplatesList = mergeTemplatesWithCatalog(templatesData || []);
+      const templatesList = [
+        ...overlay.pendingRoutines,
+        ...serverTemplatesList,
+      ].filter((t) => !overlay.deletedRoutineIds.has(t.id));
+
+      const normalizedServerSessions = (recentSessionsData || [])
+        .filter((s) => !overlay.deletedSessionIds.has(s.id))
+        .map((s) => ({
+          ...s,
+          template_id: s.workout_id || null,
+        }));
+      const normalizedRecentSessions = [...overlay.pendingWorkouts, ...normalizedServerSessions];
 
       const computedRoutine = generateSmartRoutine({
         profile: profileWithLatestWeight,
@@ -211,15 +343,22 @@ export default function TrainingScreen({ navigation }) {
       });
 
       const todaySessions = normalizedRecentSessions.filter(
-        (s) => s.started_at && new Date(s.started_at).getTime() >= today.getTime()
+        (s) => s.started_at && new Date(s.started_at).getTime() >= todayStartMs
+      );
+      const serverTodaySessions = normalizedServerSessions.filter(
+        (s) => s.started_at && new Date(s.started_at).getTime() >= todayStartMs
       );
       const todayCaloriesBurned = todaySessions.reduce(
         (acc, s) => acc + (Number(s.calories_burned) || 0),
         0
       );
+      const serverTodayBurned = serverTodaySessions.reduce(
+        (acc, s) => acc + (Number(s.calories_burned) || 0),
+        0
+      );
 
       const nutritionLogs = nutritionData || [];
-      const mealsList = nutritionLogs.map((log) => ({
+      const serverMealsList = nutritionLogs.map((log) => ({
         id: log.id,
         name: log.name,
         type: log.type || 'Lunch',
@@ -229,10 +368,19 @@ export default function TrainingScreen({ navigation }) {
         fats: Number(log.fats) || 0,
         time: log.logged_at ? format(new Date(log.logged_at), 'HH:mm') : format(new Date(), 'HH:mm'),
       }));
+      const pendingMealsFormatted = overlay.pendingMealsToday.map((m) => ({
+        ...m,
+        time: m.logged_at ? format(new Date(m.logged_at), 'HH:mm') : format(new Date(), 'HH:mm'),
+      }));
+      const mealsList = [...pendingMealsFormatted, ...serverMealsList].filter(
+        (m) => !overlay.deletedMealIds.has(m.id)
+      );
 
       const mealTotals = summarizeMealsTotals(mealsList);
+      const serverMealTotals = summarizeMealsTotals(serverMealsList);
       const hydrationLogs = hydrationData || [];
-      const totalWater = hydrationLogs.reduce((acc, log) => acc + (Number(log.amount_ml) || 0), 0);
+      const serverWater = hydrationLogs.reduce((acc, log) => acc + (Number(log.amount_ml) || 0), 0);
+      const totalWater = serverWater + overlay.pendingWaterTodayMl;
 
       smartContextRef.current = {
         sessions: normalizedRecentSessions,
@@ -242,10 +390,7 @@ export default function TrainingScreen({ navigation }) {
         waterGoal: nutritionTargets.waterGoalMl,
       };
 
-      setTemplates(templatesList);
-      setSmartRoutine(computedRoutine);
-      setMeals(mealsList);
-      setStats({
+      const nextStats = {
         todayCalories: todayCaloriesBurned,
         todayIntake: mealTotals.todayIntake,
         waterIntake: totalWater,
@@ -257,7 +402,31 @@ export default function TrainingScreen({ navigation }) {
         fats: mealTotals.fats,
         macroGoals: nutritionTargets.macroGoals,
         calorieGoal: nutritionTargets.calorieGoal,
-      });
+      };
+
+      setTemplates(templatesList);
+      setSmartRoutine(computedRoutine);
+      setMeals(mealsList);
+      setStats(nextStats);
+
+      writeOfflineCache(user.id, 'training', {
+        dateKey: todayDateKey,
+        isPremium: premiumStatus,
+        templates: serverTemplatesList,
+        smartRoutine: computedRoutine,
+        meals: serverMealsList,
+        stats: {
+          ...nextStats,
+          todayCalories: serverTodayBurned,
+          todayIntake: serverMealTotals.todayIntake,
+          protein: serverMealTotals.protein,
+          carbs: serverMealTotals.carbs,
+          fats: serverMealTotals.fats,
+          waterIntake: serverWater,
+        },
+      }).catch(() => {});
+
+      writeEntitlementCache(user.id, { isPremium: premiumStatus }).catch(() => {});
     } catch (e) {
       if (__DEV__) console.error(e);
     } finally {
@@ -268,6 +437,27 @@ export default function TrainingScreen({ navigation }) {
       triggerTabLoadHaptic(isFocusedRef.current);
     }
   }, []);
+
+  const lastLoadedDateRef = useRef(format(new Date(), 'yyyy-MM-dd'));
+
+  useEffect(() => {
+    const unsubSync = onOfflineSyncComplete(() => {
+      fetchData(false);
+    });
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        const currentDateKey = format(new Date(), 'yyyy-MM-dd');
+        if (currentDateKey !== lastLoadedDateRef.current) {
+          lastLoadedDateRef.current = currentDateKey;
+          fetchData(false);
+        }
+      }
+    });
+    return () => {
+      unsubSync();
+      appSub?.remove?.();
+    };
+  }, [fetchData]);
 
   useFocusEffect(
     useCallback(() => {
@@ -290,6 +480,11 @@ export default function TrainingScreen({ navigation }) {
     setTemplates((prev) => prev.filter((item) => item.id !== tpl.id));
 
     try {
+      if (!useNetworkStore.getState().isOnline || String(tpl.id).startsWith('offline_')) {
+        await enqueueOfflineAction(currentUserId, 'DELETE_ROUTINE', { id: tpl.id });
+        showQuickToast('Routine removed offline • Will sync when online');
+        return;
+      }
       await supabase.from('workout_exercises').delete().eq('workout_id', tpl.id);
       const { error } = await supabase
         .from('workouts')
@@ -298,15 +493,22 @@ export default function TrainingScreen({ navigation }) {
         .eq('created_by', currentUserId);
       if (error) throw error;
     } catch (err) {
+      if (isNetworkError(err)) {
+        await enqueueOfflineAction(currentUserId, 'DELETE_ROUTINE', { id: tpl.id });
+        showQuickToast('Routine removed offline • Will sync when online');
+        return;
+      }
       setTemplates(prevTemplates);
+      showQuickToast('Could not delete routine. Try again.');
       if (__DEV__) console.error('Delete custom routine error:', err);
     }
   };
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     if (refreshing) return;
     triggerRefreshHaptic();
     setRefreshing(true);
+    await flushOfflineQueue().catch(() => {});
     fetchData(false);
   };
 
@@ -327,50 +529,94 @@ export default function TrainingScreen({ navigation }) {
     const user = await getAuthenticatedUser();
     if (!user) return false;
 
-    const { data, error } = await supabase
-      .from('nutrition_logs')
-      .insert({
-        user_id: user.id,
+    const nowIso = new Date().toISOString();
+    const localId = createOfflineId('meal');
+
+    const applyMealLocally = (mealId, loggedAtIso, isPending = false) => {
+      const newMeal = {
+        id: mealId,
+        name,
+        type,
+        calories: Number(calories) || 0,
+        protein: Number(protein) || 0,
+        carbs: Number(carbs) || 0,
+        fats: Number(fats) || 0,
+        time: loggedAtIso ? format(new Date(loggedAtIso), 'HH:mm') : format(new Date(), 'HH:mm'),
+        isPendingSync: isPending,
+      };
+      const nextMeals = [newMeal, ...meals];
+      const totals = summarizeMealsTotals(nextMeals);
+      setMeals(nextMeals);
+      setStats((prev) => ({
+        ...prev,
+        todayIntake: totals.todayIntake,
+        protein: totals.protein,
+        carbs: totals.carbs,
+        fats: totals.fats,
+      }));
+      return totals;
+    };
+
+    if (!useNetworkStore.getState().isOnline) {
+      await enqueueOfflineAction(user.id, 'LOG_MEAL', {
+        localId,
         name,
         type,
         calories,
         protein,
         carbs,
         fats,
-      })
-      .select()
-      .single();
+        logged_at: nowIso,
+      });
+      applyMealLocally(localId, nowIso, true);
+      showQuickToast('Meal saved offline • Will sync when online');
+      return true;
+    }
 
-    if (error) throw error;
+    try {
+      const { data, error } = await supabase
+        .from('nutrition_logs')
+        .insert({
+          user_id: user.id,
+          name,
+          type,
+          calories,
+          protein,
+          carbs,
+          fats,
+        })
+        .select()
+        .single();
 
-    const newMeal = {
-      id: data.id,
-      name,
-      type,
-      calories: Number(calories) || 0,
-      protein: Number(protein) || 0,
-      carbs: Number(carbs) || 0,
-      fats: Number(fats) || 0,
-      time: data.logged_at ? format(new Date(data.logged_at), 'HH:mm') : format(new Date(), 'HH:mm'),
-    };
+      if (error) throw error;
 
-    const nextMeals = [newMeal, ...meals];
-    const totals = summarizeMealsTotals(nextMeals);
-    setMeals(nextMeals);
-    setStats((prev) => ({
-      ...prev,
-      todayIntake: totals.todayIntake,
-      protein: totals.protein,
-      carbs: totals.carbs,
-      fats: totals.fats,
-    }));
-    syncSmartNotifications({
-      ...smartContextRef.current,
-      todayIntake: totals.todayIntake,
-      waterIntake: stats.waterIntake,
-      force: true,
-    }).catch(() => {});
-    return true;
+      const totals = applyMealLocally(data.id, data.logged_at, false);
+      syncSmartNotifications({
+        ...smartContextRef.current,
+        todayIntake: totals.todayIntake,
+        waterIntake: stats.waterIntake,
+        force: true,
+      }).catch(() => {});
+      return true;
+    } catch (err) {
+      if (isNetworkError(err)) {
+        await enqueueOfflineAction(user.id, 'LOG_MEAL', {
+          localId,
+          name,
+          type,
+          calories,
+          protein,
+          carbs,
+          fats,
+          logged_at: nowIso,
+        });
+        applyMealLocally(localId, nowIso, true);
+        showQuickToast('Meal saved offline • Will sync when online');
+        return true;
+      }
+      showQuickToast('Could not log meal. Please try again.');
+      throw err;
+    }
   };
 
   const handleDeleteMeal = async (meal) => {
@@ -393,6 +639,12 @@ export default function TrainingScreen({ navigation }) {
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Not authenticated');
 
+      if (!useNetworkStore.getState().isOnline || String(meal.id).startsWith('offline_')) {
+        await enqueueOfflineAction(user.id, 'DELETE_MEAL', { id: meal.id });
+        showQuickToast('Meal removed offline • Will sync when online');
+        return;
+      }
+
       const { error } = await supabase
         .from('nutrition_logs')
         .delete()
@@ -407,6 +659,12 @@ export default function TrainingScreen({ navigation }) {
         force: true,
       }).catch(() => {});
     } catch (e) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(e)) {
+        await enqueueOfflineAction(user.id, 'DELETE_MEAL', { id: meal.id });
+        showQuickToast('Meal removed offline • Will sync when online');
+        return;
+      }
       const rollbackTotals = summarizeMealsTotals(prevMeals);
       setMeals(prevMeals);
       setStats((prev) => ({
@@ -416,6 +674,7 @@ export default function TrainingScreen({ navigation }) {
         carbs: rollbackTotals.carbs,
         fats: rollbackTotals.fats,
       }));
+      showQuickToast('Could not remove meal. Try again.');
       if (__DEV__) console.error(e);
     }
   };
@@ -427,10 +686,20 @@ export default function TrainingScreen({ navigation }) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const nextWater = stats.waterIntake + ml;
     setStats((prev) => ({ ...prev, waterIntake: prev.waterIntake + ml }));
+    const loggedAt = new Date().toISOString();
 
     try {
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Not authenticated');
+
+      if (!useNetworkStore.getState().isOnline) {
+        await enqueueOfflineAction(user.id, 'LOG_WATER', {
+          amount_ml: ml,
+          logged_at: loggedAt,
+        });
+        showQuickToast(`+${ml}ml saved offline • Will sync when online`);
+        return;
+      }
 
       const { error } = await supabase.from('hydration_logs').insert({
         user_id: user.id,
@@ -445,7 +714,17 @@ export default function TrainingScreen({ navigation }) {
         force: true,
       }).catch(() => {});
     } catch (e) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(e)) {
+        await enqueueOfflineAction(user.id, 'LOG_WATER', {
+          amount_ml: ml,
+          logged_at: loggedAt,
+        });
+        showQuickToast(`+${ml}ml saved offline • Will sync when online`);
+        return;
+      }
       setStats((prev) => ({ ...prev, waterIntake: Math.max(0, prev.waterIntake - ml) }));
+      showQuickToast('Could not save water intake. Try again.');
       if (__DEV__) console.error(e);
     }
   };
@@ -492,7 +771,7 @@ export default function TrainingScreen({ navigation }) {
           <TouchableOpacity activeOpacity={0.85}
             onPress={() =>
               isPremium
-                ? Linking.openURL('https://gymgo.milanwebportal.com/support.html')
+                ? safeOpenUrl('https://gymgo.milanwebportal.com/support.html')
                 : navigation.navigate('Premium')
             }
             className={`p-2.5 rounded-xl border ${
@@ -1155,6 +1434,31 @@ export default function TrainingScreen({ navigation }) {
         onClose={() => setShowFoodModal(false)}
         onLogMeal={insertMealRecord}
       />
+
+      {Boolean(toastMsg) && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            bottom: 24,
+            left: 20,
+            right: 20,
+            backgroundColor: '#18181B',
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            borderRadius: 16,
+            alignItems: 'center',
+            shadowColor: '#000',
+            shadowOpacity: 0.2,
+            shadowRadius: 10,
+            elevation: 6,
+          }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800', textAlign: 'center' }}>
+            {toastMsg}
+          </Text>
+        </View>
+      )}
     </SafeAreaView>
   );
 }

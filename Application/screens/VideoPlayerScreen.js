@@ -8,6 +8,7 @@ import {
   StatusBar,
   ScrollView,
   Animated,
+  AppState,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -21,8 +22,14 @@ import {
   CheckCircle2,
   AlertCircle,
   RotateCcw,
+  WifiOff,
 } from 'lucide-react-native';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
+import {
+  isNetworkError,
+  useNetworkStore,
+  checkConnectivityNow,
+} from '../services/networkService';
 
 function getDirectLink(url) {
   if (!url) return null;
@@ -54,6 +61,7 @@ export default function VideoPlayerScreen({ navigation, route }) {
   const [playerStatus, setPlayerStatus] = useState('loading');
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [offlineError, setOfflineError] = useState(false);
 
   const countdownTimer = useRef(null);
   const durationRef = useRef(0);
@@ -78,6 +86,18 @@ export default function VideoPlayerScreen({ navigation, route }) {
 
   const fetchPlaylist = async () => {
     setLoadingPlaylist(true);
+    setOfflineError(false);
+
+    if (!useNetworkStore.getState().isOnline) {
+      const online = await checkConnectivityNow(3500);
+      if (!online) {
+        setPlaylist([]);
+        setOfflineError(true);
+        setLoadingPlaylist(false);
+        return;
+      }
+    }
+
     try {
       if (program?.id) {
         // Verify server-side entitlement for paid/premium programs before loading video streams
@@ -100,6 +120,15 @@ export default function VideoPlayerScreen({ navigation, route }) {
               .maybeSingle(),
           ]);
 
+          if (
+            (profileRes?.error && isNetworkError(profileRes.error)) ||
+            (purchaseRes?.error && isNetworkError(purchaseRes.error))
+          ) {
+            setPlaylist([]);
+            setOfflineError(true);
+            return;
+          }
+
           const entitled = Boolean(
             purchaseRes?.data?.id ||
               profileRes?.data?.is_premium ||
@@ -121,6 +150,12 @@ export default function VideoPlayerScreen({ navigation, route }) {
           .eq('program_id', program.id)
           .order('order_index', { ascending: true });
 
+        if (error && isNetworkError(error)) {
+          setPlaylist([]);
+          setOfflineError(true);
+          return;
+        }
+
         if (!error && data && data.length > 0) {
           setPlaylist(data);
           setLoadingPlaylist(false);
@@ -140,8 +175,11 @@ export default function VideoPlayerScreen({ navigation, route }) {
       } else {
         setPlaylist([]);
       }
-    } catch {
+    } catch (err) {
       setPlaylist([]);
+      if (isNetworkError(err) || !useNetworkStore.getState().isOnline) {
+        setOfflineError(true);
+      }
     } finally {
       setLoadingPlaylist(false);
     }
@@ -189,11 +227,22 @@ export default function VideoPlayerScreen({ navigation, route }) {
       }
     });
 
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' || nextState === 'inactive') {
+        try {
+          player.pause();
+        } catch {
+          // Non-fatal
+        }
+      }
+    });
+
     return () => {
       statusSub.remove();
       playingSub.remove();
       timeSub.remove();
       endSub.remove();
+      appStateSub?.remove?.();
     };
   }, [player, currentIndex, playlist.length]);
 
@@ -267,6 +316,42 @@ export default function VideoPlayerScreen({ navigation, route }) {
   };
 
   const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+
+  if (!loadingPlaylist && (offlineError || playerStatus === 'error')) {
+    return (
+      <View className="flex-1 bg-[#0A0A0A] items-center justify-center px-8">
+        <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+        <View className="bg-amber-500/15 p-6 rounded-full mb-6 border border-amber-500/30">
+          <WifiOff color="#F59E0B" size={44} />
+        </View>
+        <Text className="text-white text-2xl font-black text-center mb-2">
+          Offline Mode
+        </Text>
+        <Text className="text-white/60 text-center font-medium leading-6 mb-10">
+          Video streaming requires an active internet connection. Connect to Wi-Fi or mobile data and try again.
+        </Text>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={fetchPlaylist}
+          className="bg-[#FF5722] px-10 py-4 rounded-[24px] flex-row items-center mb-3"
+        >
+          <RotateCcw color="white" size={16} />
+          <Text className="text-white font-black uppercase tracking-widest text-xs ml-2">
+            Retry Stream
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => navigation.goBack()}
+          className="px-8 py-3 rounded-[20px]"
+        >
+          <Text className="text-white/60 font-bold uppercase tracking-widest text-xs">
+            Return to Course
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   if (!loadingPlaylist && !videoUri) {
     return (

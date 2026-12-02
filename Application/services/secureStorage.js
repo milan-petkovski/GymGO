@@ -237,4 +237,24 @@ export async function purgeAllUserLocalData(userId) {
   } catch {
     // Non-fatal
   }
+
+  // Purge user-scoped offline UI cache & offline sync queue
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const safeUid = userId ? String(userId).trim().replace(/[^A-Za-z0-9._-]/g, '_') : '';
+    const offlineKeys = allKeys.filter((k) => {
+      if (safeUid) {
+        return (
+          k.startsWith(`@gymgo_cache_v1_${safeUid}_`) ||
+          k === `@gymgo_offline_queue_v1_${safeUid}`
+        );
+      }
+      return k.startsWith('@gymgo_cache_v1_') || k.startsWith('@gymgo_offline_queue_v1_');
+    });
+    if (offlineKeys.length > 0) {
+      await AsyncStorage.multiRemove(offlineKeys);
+    }
+  } catch {
+    // Non-fatal
+  }
 }

@@ -23,6 +23,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
+import { safeOpenUrl } from '../utils/linking';
 import { LineChart, BarChart } from 'react-native-chart-kit';
 import {
   Crown,
@@ -87,6 +88,21 @@ import { fetchPublicProfileCards } from '../services/publicProfilesService';
 import { resetBillingSession } from '../services/billingService';
 import { purgeAllUserLocalData } from '../services/secureStorage';
 import { useOnboardingStore } from '../store/useOnboardingStore';
+import {
+  readOfflineCache,
+  writeOfflineCache,
+  writeEntitlementCache,
+} from '../services/offlineCache';
+import {
+  enqueueOfflineAction,
+  getPendingOverlay,
+  flushOfflineQueue,
+} from '../services/offlineQueue';
+import {
+  isNetworkError,
+  onOfflineSyncComplete,
+  useNetworkStore,
+} from '../services/networkService';
 
 const REMINDER_SLOTS = [
   { id: 'auto', label: 'Auto', hour: null, minute: 30 },
@@ -204,7 +220,12 @@ export default function ProfileScreen({ navigation }) {
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    setAvatarLoadFailed(false);
+  }, [profile?.avatar_url, editData.avatar_url]);
 
   const [showMusicModal, setShowMusicModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -271,17 +292,122 @@ export default function ProfileScreen({ navigation }) {
 
   const fetchProfile = useCallback(async (silent = false) => {
     try {
-      if (!silent && !hasLoadedOnce.current) {
-        setLoading(true);
-      }
-      if (!hasLoadedOnce.current) {
-        setTrainersLoading(true);
-        setProgramsLoading(true);
+      const user = await getAuthenticatedUser();
+      if (!user) return;
+
+      const overlayBefore = await getPendingOverlay(user.id);
+      const cachedProfileBundle = await readOfflineCache(user.id, 'profile');
+
+      const applyProfileState = ({
+        profileData,
+        sessions,
+        measurements,
+        uniqueTrainers,
+        accessiblePrograms,
+        overlay,
+      }) => {
+        if (!profileData) return false;
+        const patchedProfile = {
+          ...profileData,
+          ...(overlay?.pendingProfilePatch || {}),
+          ...(overlay?.latestWeightEntry?.weight_kg
+            ? { weight_kg: overlay.latestWeightEntry.weight_kg }
+            : {}),
+        };
+
+        setProfile(patchedProfile);
+        const premiumStatus = Boolean(
+          patchedProfile.is_premium ||
+            patchedProfile.role === 'trainer' ||
+            patchedProfile.role === 'admin'
+        );
+        setIsPremium(premiumStatus);
+
+        setEditData({
+          first_name: patchedProfile.first_name || '',
+          last_name: patchedProfile.last_name || '',
+          height_cm: patchedProfile.height_cm?.toString() || '',
+          weight_kg: patchedProfile.weight_kg?.toString() || '',
+          avatar_url: patchedProfile.avatar_url || '',
+        });
+
+        if (patchedProfile?.google_fit_connected) {
+          setHealthConnectData({
+            daily_steps: Number(patchedProfile?.daily_steps) || 0,
+            daily_calories: Number(patchedProfile?.daily_calories) || 0,
+            daily_distance: Number(patchedProfile?.daily_distance) || 0,
+          });
+        }
+
+        const mergedSessions = [
+          ...(overlay?.pendingWorkouts || []),
+          ...(sessions || []).filter((s) => !overlay?.deletedSessionIds?.has(s.id)),
+        ];
+        const mergedMeasurements = overlay?.latestWeightEntry
+          ? [...(measurements || []), overlay.latestWeightEntry]
+          : measurements || [];
+
+        let totalVolume = 0;
+        mergedSessions.forEach((s) => {
+          if (Array.isArray(s.workout_session_exercises)) {
+            s.workout_session_exercises.forEach((e) => {
+              if (Array.isArray(e.exercise_sets)) {
+                e.exercise_sets.forEach((setItem) => {
+                  if (!setItem?.is_warmup) {
+                    totalVolume +=
+                      (Number(setItem.weight_kg) || 0) * (Number(setItem.reps_completed) || 0);
+                  }
+                });
+              }
+            });
+          }
+        });
+
+        const computedAnalytics = computePerformanceAnalytics({
+          sessions: mergedSessions,
+          measurements: mergedMeasurements,
+          profile: patchedProfile,
+        });
+        const computedRecovery = calculateMuscleRecovery(mergedSessions);
+        const currentStreak = calculateStreak(mergedSessions);
+
+        smartSessionsRef.current = mergedSessions;
+        setLearnedWorkoutHour(inferPreferredWorkoutHour(mergedSessions));
+        setAnalytics(computedAnalytics);
+        setMuscleRecovery(computedRecovery);
+        setStats({
+          workouts: mergedSessions.length,
+          totalWeight: Math.round(totalVolume),
+          streak: currentStreak,
+        });
+        setTrainers(uniqueTrainers || []);
+        setMyPrograms(accessiblePrograms || []);
+        return true;
+      };
+
+      if (!hasLoadedOnce.current && cachedProfileBundle) {
+        applyProfileState({ ...cachedProfileBundle, overlay: overlayBefore });
+        setLoading(false);
+        setTrainersLoading(false);
+        setProgramsLoading(false);
+        hasLoadedOnce.current = true;
+      } else {
+        if (!silent && !hasLoadedOnce.current) {
+          setLoading(true);
+        }
+        if (!hasLoadedOnce.current) {
+          setTrainersLoading(true);
+          setProgramsLoading(true);
+        }
       }
       setTrainersError(false);
 
-      const user = await getAuthenticatedUser();
-      if (!user) return;
+      if (!useNetworkStore.getState().isOnline) {
+        if (cachedProfileBundle) {
+          applyProfileState({ ...cachedProfileBundle, overlay: overlayBefore });
+        }
+        return;
+      }
 
       const results = await Promise.allSettled([
         supabase.from('profiles').select('*').eq('id', user.id).single(),
@@ -325,30 +451,11 @@ export default function ProfileScreen({ navigation }) {
       const profileRes = results[0]?.status === 'fulfilled' ? results[0].value : null;
       if (profileRes?.error) throw profileRes.error;
       const profileData = profileRes?.data;
-      if (!profileData) return;
-
-      setProfile(profileData);
-      const premiumStatus = Boolean(
-        profileData.is_premium ||
-          profileData.role === 'trainer' ||
-          profileData.role === 'admin'
-      );
-      setIsPremium(premiumStatus);
-
-      setEditData({
-        first_name: profileData.first_name || '',
-        last_name: profileData.last_name || '',
-        height_cm: profileData.height_cm?.toString() || '',
-        weight_kg: profileData.weight_kg?.toString() || '',
-        avatar_url: profileData.avatar_url || '',
-      });
-
-      if (profileData?.google_fit_connected) {
-        setHealthConnectData({
-          daily_steps: Number(profileData?.daily_steps) || 0,
-          daily_calories: Number(profileData?.daily_calories) || 0,
-          daily_distance: Number(profileData?.daily_distance) || 0,
-        });
+      if (!profileData) {
+        if (cachedProfileBundle) {
+          applyProfileState({ ...cachedProfileBundle, overlay: overlayBefore });
+        }
+        return;
       }
 
       const safeSessions =
@@ -387,40 +494,6 @@ export default function ProfileScreen({ navigation }) {
           : null,
       }));
 
-      let totalVolume = 0;
-      safeSessions.forEach((s) => {
-        if (Array.isArray(s.workout_session_exercises)) {
-          s.workout_session_exercises.forEach((e) => {
-            if (Array.isArray(e.exercise_sets)) {
-              e.exercise_sets.forEach((setItem) => {
-                if (!setItem?.is_warmup) {
-                  totalVolume +=
-                    (Number(setItem.weight_kg) || 0) * (Number(setItem.reps_completed) || 0);
-                }
-              });
-            }
-          });
-        }
-      });
-
-      const computedAnalytics = computePerformanceAnalytics({
-        sessions: safeSessions,
-        measurements: safeMeasurements,
-        profile: profileData,
-      });
-      const computedRecovery = calculateMuscleRecovery(safeSessions);
-      const currentStreak = calculateStreak(safeSessions);
-
-      smartSessionsRef.current = safeSessions;
-      setLearnedWorkoutHour(inferPreferredWorkoutHour(safeSessions));
-      setAnalytics(computedAnalytics);
-      setMuscleRecovery(computedRecovery);
-      setStats({
-        workouts: safeSessions.length,
-        totalWeight: Math.round(totalVolume),
-        streak: currentStreak,
-      });
-
       const uniqueTrainers = [];
       const seenIds = new Set();
       const processItem = (trainerId, trainerProfile) => {
@@ -433,9 +506,7 @@ export default function ProfileScreen({ navigation }) {
             id: trainerId,
             name: `${card?.first_name || 'Trainer'} ${card?.last_name || ''}`.trim(),
             specialty: trainerProfile.specializations?.[0] || 'Fitness Specialist',
-            image:
-              card?.avatar_url ||
-              'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=400&q=80',
+            image: card?.avatar_url || null,
             status: 'Active',
           });
         }
@@ -448,12 +519,12 @@ export default function ProfileScreen({ navigation }) {
         const tid = item.training_programs?.trainer_id;
         if (tid && tp) processItem(tid, tp);
       });
-      setTrainers(uniqueTrainers);
 
       const hasEliteAccess = Boolean(
         profileData?.is_premium || profileData?.role === 'trainer' || profileData?.role === 'admin'
       );
-      const purchasedIdSet = new Set(purchasesData.map((p) => p.program_id).filter(Boolean));
+      const purchasedIds = purchasesData.map((p) => p.program_id).filter(Boolean);
+      const purchasedIdSet = new Set(purchasedIds);
       const accessiblePrograms = allActivePrograms.filter(
         (prog) =>
           hasEliteAccess ||
@@ -461,7 +532,29 @@ export default function ProfileScreen({ navigation }) {
           Number(prog.price) === 0 ||
           purchasedIdSet.has(prog.id)
       );
-      setMyPrograms(accessiblePrograms);
+
+      const overlay = await getPendingOverlay(user.id);
+      applyProfileState({
+        profileData,
+        sessions: safeSessions,
+        measurements: safeMeasurements,
+        uniqueTrainers,
+        accessiblePrograms,
+        overlay,
+      });
+
+      writeOfflineCache(user.id, 'profile', {
+        profileData,
+        sessions: safeSessions,
+        measurements: safeMeasurements,
+        uniqueTrainers,
+        accessiblePrograms,
+      }).catch(() => {});
+
+      writeEntitlementCache(user.id, {
+        isPremium: hasEliteAccess,
+        purchasedProgramIds: purchasedIds,
+      }).catch(() => {});
 
       hasLoadedOnce.current = true;
     } catch (error) {
@@ -475,6 +568,12 @@ export default function ProfileScreen({ navigation }) {
       triggerTabLoadHaptic(isFocusedRef.current);
     }
   }, []);
+
+  useEffect(() => {
+    return onOfflineSyncComplete(() => {
+      fetchProfile(true);
+    });
+  }, [fetchProfile]);
 
   const fetchHealthConnectMetrics = async (promptForPermission = false) => {
     if (Platform.OS !== 'android') {
@@ -747,14 +846,19 @@ export default function ProfileScreen({ navigation }) {
     }, [fetchProfile])
   );
 
-  const onRefresh = () => {
+  const onRefresh = async () => {
     if (loading || refreshing) return;
     triggerRefreshHaptic();
     setRefreshing(true);
+    await flushOfflineQueue().catch(() => {});
     fetchProfile(true);
   };
 
   const handlePickAvatar = async () => {
+    if (!useNetworkStore.getState().isOnline) {
+      showToast('Avatar upload requires an internet connection', 'error');
+      return;
+    }
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
@@ -905,12 +1009,32 @@ export default function ProfileScreen({ navigation }) {
         updated_at: new Date().toISOString(),
       };
 
+      const saveProfileOffline = async () => {
+        await enqueueOfflineAction(user.id, 'UPDATE_PROFILE', updates);
+        setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        showToast('Profile saved offline • Will sync when online', 'success');
+        setShowEditModal(false);
+        setRefreshKey((prev) => prev + 1);
+      };
+
+      if (!useNetworkStore.getState().isOnline) {
+        await saveProfileOffline();
+        return;
+      }
+
       const { error } = await supabase
         .from('profiles')
         .update(updates)
         .eq('id', user.id);
 
-      if (error) throw error;
+      if (error) {
+        if (isNetworkError(error)) {
+          await saveProfileOffline();
+          return;
+        }
+        throw error;
+      }
 
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       showToast('Profile updated successfully', 'success');
@@ -918,6 +1042,18 @@ export default function ProfileScreen({ navigation }) {
       setRefreshKey((prev) => prev + 1);
       fetchProfile(true);
     } catch (error) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(error)) {
+        const cleanFirst = editData.first_name.trim().slice(0, 60);
+        const cleanLast = editData.last_name.trim().slice(0, 60);
+        await enqueueOfflineAction(user.id, 'UPDATE_PROFILE', {
+          first_name: cleanFirst,
+          last_name: cleanLast,
+        });
+        showToast('Profile saved offline • Will sync when online', 'success');
+        setShowEditModal(false);
+        return;
+      }
       showToast(error.message || 'Could not update profile', 'error');
     } finally {
       setUpdating(false);
@@ -938,14 +1074,32 @@ export default function ProfileScreen({ navigation }) {
       return;
     }
 
+    const roundedWeight = Number(parsedWeight.toFixed(1));
+    const todayDate = getTodayDateString();
+    const noteValue = weightNotes.trim().slice(0, 240) || 'Logged from Profile';
+
+    const saveWeightOffline = async (uid) => {
+      await enqueueOfflineAction(uid, 'LOG_WEIGHT', {
+        weight_kg: roundedWeight,
+        measured_at: todayDate,
+        notes: noteValue,
+      });
+      setProfile((prev) => (prev ? { ...prev, weight_kg: roundedWeight } : prev));
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setShowWeightModal(false);
+      setWeightNotes('');
+      showToast(`Logged ${roundedWeight} kg offline • Will sync when online`, 'success');
+    };
+
     try {
       setSavingWeight(true);
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Please sign in to log measurements.');
 
-      const roundedWeight = Number(parsedWeight.toFixed(1));
-      const todayDate = getTodayDateString();
-      const noteValue = weightNotes.trim().slice(0, 240) || 'Logged from Profile';
+      if (!useNetworkStore.getState().isOnline) {
+        await saveWeightOffline(user.id);
+        return;
+      }
 
       const [measRes, profRes] = await Promise.all([
         supabase.from('body_measurements').insert({
@@ -972,6 +1126,11 @@ export default function ProfileScreen({ navigation }) {
       showToast(`Logged ${roundedWeight} kg for today`, 'success');
       fetchProfile(true);
     } catch (error) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(error)) {
+        await saveWeightOffline(user.id);
+        return;
+      }
       showToast(error.message || 'Could not save body weight', 'error');
     } finally {
       setSavingWeight(false);
@@ -1002,11 +1161,25 @@ export default function ProfileScreen({ navigation }) {
       purgeAllUserLocalData(uid),
     ]);
     useOnboardingStore.getState().reset();
-    await supabase.auth.signOut();
+    try {
+      const { error } = await supabase.auth.signOut({
+        scope: useNetworkStore.getState().isOnline ? 'global' : 'local',
+      });
+      if (error) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
+    } catch {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    }
   };
 
   const handleDeleteAccount = async () => {
     if (deleteConfirmText.trim() !== 'DELETE' || deletingAccount) return;
+
+    if (!useNetworkStore.getState().isOnline) {
+      showToast('Account deletion requires an internet connection', 'error');
+      return;
+    }
 
     try {
       setDeletingAccount(true);
@@ -1270,8 +1443,12 @@ export default function ProfileScreen({ navigation }) {
                 className="relative"
               >
                 <View className="w-20 h-20 rounded-[32px] bg-gray-50 overflow-hidden border-2 border-gray-50 shadow-xl shadow-gray-100/50 items-center justify-center">
-                  {profile?.avatar_url ? (
-                    <Image source={{ uri: profile.avatar_url }} className="w-full h-full" />
+                  {profile?.avatar_url && !avatarLoadFailed ? (
+                    <Image
+                      source={{ uri: profile.avatar_url }}
+                      className="w-full h-full"
+                      onError={() => setAvatarLoadFailed(true)}
+                    />
                   ) : (
                     <View className="bg-gray-100 w-full h-full items-center justify-center">
                       <User color="#D1D5DB" size={40} />
@@ -1844,7 +2021,10 @@ export default function ProfileScreen({ navigation }) {
                       onPress={() => navigation.navigate('TrainerDetail', { trainer })}
                       className="bg-white border border-gray-100 rounded-[32px] p-4 flex-row items-center shadow-xl shadow-gray-100/50 mb-4"
                     >
-                      <Image source={{ uri: trainer.image }} className="w-16 h-16 rounded-2xl shrink-0" />
+                      <Image
+                        source={trainer.image ? { uri: trainer.image } : require('../assets/gymgo-team.jpg')}
+                        className="w-16 h-16 rounded-2xl shrink-0"
+                      />
                       <View className="ml-4 flex-1 pr-2">
                         <Text className="text-gray-900 font-black text-lg" numberOfLines={1}>
                           {trainer.name}
@@ -2104,7 +2284,7 @@ export default function ProfileScreen({ navigation }) {
             <View className="pb-6 items-center">
               <View className="flex-row items-center justify-center mb-3">
                 <TouchableOpacity activeOpacity={0.85} 
-                  onPress={() => Linking.openURL('https://gymgo.milanwebportal.com/privacy.html')}
+                  onPress={() => safeOpenUrl('https://gymgo.milanwebportal.com/privacy.html')}
                   className="mx-4"
                 >
                   <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">
@@ -2112,7 +2292,7 @@ export default function ProfileScreen({ navigation }) {
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity activeOpacity={0.85}
-                  onPress={() => Linking.openURL('https://gymgo.milanwebportal.com/terms.html')}
+                  onPress={() => safeOpenUrl('https://gymgo.milanwebportal.com/terms.html')}
                   className="mx-4"
                 >
                   <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">
@@ -2120,7 +2300,7 @@ export default function ProfileScreen({ navigation }) {
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity activeOpacity={0.85} 
-                  onPress={() => Linking.openURL('https://gymgo.milanwebportal.com/support.html')}
+                  onPress={() => safeOpenUrl('https://gymgo.milanwebportal.com/support.html')}
                   className="mx-4"
                 >
                   <Text className="text-gray-900 font-black text-xs uppercase tracking-widest">
@@ -2638,8 +2818,12 @@ export default function ProfileScreen({ navigation }) {
               {/* LIVE AVATAR PREVIEW & GALLERY PICKER */}
               <View className="items-center mb-6 bg-gray-50 rounded-[28px] p-5 border border-gray-100">
                 <View className="w-24 h-24 rounded-[32px] bg-white overflow-hidden border-2 border-white shadow-md items-center justify-center mb-4">
-                  {editData.avatar_url ? (
-                    <Image source={{ uri: editData.avatar_url }} className="w-full h-full" />
+                  {editData.avatar_url && !avatarLoadFailed ? (
+                    <Image
+                      source={{ uri: editData.avatar_url }}
+                      className="w-full h-full"
+                      onError={() => setAvatarLoadFailed(true)}
+                    />
                   ) : (
                     <User color="#CBD5E1" size={44} />
                   )}

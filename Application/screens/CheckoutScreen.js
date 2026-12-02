@@ -35,6 +35,7 @@ import {
   restoreUserPurchases,
 } from '../services/billingService';
 import FadeInView from '../components/FadeInView';
+import { useNetworkStore, checkConnectivityNow } from '../services/networkService';
 
 export default function CheckoutScreen({ navigation, route }) {
   const { program, trainer } = route.params || {};
@@ -80,8 +81,25 @@ export default function CheckoutScreen({ navigation, route }) {
 
   const currency = program?.currency || trainer?.currency || 'USD';
 
+  const ensureOnlineForCheckout = async () => {
+    if (useNetworkStore.getState().isOnline) return true;
+    const online = await checkConnectivityNow(3000);
+    if (!online) {
+      setFeedbackModal({
+        visible: true,
+        type: 'info',
+        title: 'Offline Mode',
+        message: 'An active internet connection is required to unlock courses or redeem promo codes.',
+        unlocked: false,
+      });
+      return false;
+    }
+    return true;
+  };
+
   const handleStorePurchase = async () => {
     if (isProcessing || !program) return;
+    if (!(await ensureOnlineForCheckout())) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setIsProcessing(true);
 
@@ -112,6 +130,7 @@ export default function CheckoutScreen({ navigation, route }) {
 
   const handleApplyPromo = async () => {
     if (!promoCode.trim() || redeeming || !program?.id) return;
+    if (!(await ensureOnlineForCheckout())) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     setRedeeming(true);
 
@@ -141,6 +160,7 @@ export default function CheckoutScreen({ navigation, route }) {
 
   const handleRestore = async () => {
     if (restoring) return;
+    if (!(await ensureOnlineForCheckout())) return;
     setRestoring(true);
     const res = await restoreUserPurchases(userId);
     setRestoring(false);

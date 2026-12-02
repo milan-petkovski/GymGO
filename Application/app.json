@@ -3,7 +3,7 @@
     "name": "Gym Go",
     "slug": "GymGO",
     "scheme": "gymgo",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "orientation": "portrait",
     "icon": "./assets/1.png",
     "userInterfaceStyle": "light",
@@ -72,7 +72,7 @@
       "barStyle": "dark-content"
     },
     "android": {
-      "versionCode": 5,
+      "versionCode": 6,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.CAMERA",
@@ -102,7 +102,9 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/fbebdf3d-75b0-4e53-af31-307ef5d54546"
+      "url": "https://u.expo.dev/fbebdf3d-75b0-4e53-af31-307ef5d54546",
+      "fallbackToCacheTimeout": 0,
+      "checkAutomatically": "ON_LOAD"
     }
   }
 }

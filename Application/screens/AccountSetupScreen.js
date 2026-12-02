@@ -45,6 +45,7 @@ import {
 } from '../services/healthConnectSafe';
 import * as Haptics from 'expo-haptics';
 import { useOnboardingStore } from '../store/useOnboardingStore';
+import { isNetworkError, useNetworkStore, checkConnectivityNow } from '../services/networkService';
 
 const GOALS = [
   { id: 'muscle_gain', label: 'Muscle Gain', Icon: Dumbbell },
@@ -299,6 +300,13 @@ export default function AccountSetupScreen({ onComplete }) {
   };
 
   const handleSubmit = async () => {
+    if (!useNetworkStore.getState().isOnline) {
+      const online = await checkConnectivityNow(3000);
+      if (!online) {
+        showAlert('No internet connection. Your setup answers are kept. Try again once online.');
+        return;
+      }
+    }
     setLoading(true);
     try {
       const user = await getAuthenticatedUser();
@@ -386,7 +394,11 @@ export default function AccountSetupScreen({ onComplete }) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onComplete();
     } catch (error) {
-      showAlert(error.message || 'Setup failed. Check your connection.');
+      showAlert(
+        isNetworkError(error)
+          ? 'No internet connection. Your setup answers are kept. Try again once online.'
+          : error.message || 'Setup failed. Check your connection.'
+      );
       setStep(4);
     } finally {
       setLoading(false);

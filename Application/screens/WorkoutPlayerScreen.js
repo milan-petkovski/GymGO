@@ -10,6 +10,8 @@ import {
   ActivityIndicator,
   Platform,
   KeyboardAvoidingView,
+  AppState,
+  BackHandler,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -67,6 +69,13 @@ import {
   clearActiveWorkoutDraft,
 } from '../services/activeWorkoutStorage';
 import { syncSmartNotifications } from '../services/smartNotifications';
+import { readOfflineCache, writeOfflineCache } from '../services/offlineCache';
+import {
+  enqueueOfflineAction,
+  getPendingOverlay,
+  createOfflineId,
+} from '../services/offlineQueue';
+import { isNetworkError, useNetworkStore } from '../services/networkService';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -425,6 +434,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   const [routineName, setRoutineName] = useState('');
   const [savingRoutine, setSavingRoutine] = useState(false);
   const hasHydratedRef = useRef(false);
+  const allowExitRef = useRef(false);
 
   // SESSION INFO
   const [startTime, setStartTime] = useState(format(subHours(new Date(), 1), 'HH:mm'));
@@ -628,44 +638,71 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
     setLoading(true);
     try {
       const user = await getAuthenticatedUser();
+      const overlay = user ? await getPendingOverlay(user.id) : null;
+      const cachedPlayerData = user ? await readOfflineCache(user.id, 'exercises') : null;
+      const savedDraft = resumeDraft ? await loadActiveWorkoutDraft() : null;
+
+      let fetchedExercises = cachedPlayerData?.exercises || [];
+      let fetchedProfile = cachedPlayerData?.userProfile || null;
+      let fetchedHistory = cachedPlayerData?.rawHistorySessions || [];
+      let fetchedTemplateRows = [];
 
       const isDbTemplate = isValidUuid(resolvedTemplateId);
-      const promises = [
-        supabase.from('exercises').select('*').eq('is_active', true).order('name', { ascending: true }),
-        user
-          ? supabase.from('profiles').select('*').eq('id', user.id).single()
-          : Promise.resolve({ data: null }),
-        user
-          ? supabase
-              .from('workout_sessions')
-              .select(
-                'id, workout_id, started_at, completed_at, workout_session_exercises(exercise_id, exercises(name, muscle_groups), exercise_sets(weight_kg, reps_completed, is_warmup))'
-              )
-              .eq('user_id', user.id)
-              .order('started_at', { ascending: false })
-              .limit(25)
-          : Promise.resolve({ data: [] }),
-        isDbTemplate
-          ? supabase
-              .from('workout_exercises')
-              .select('*, exercises(*)')
-              .eq('workout_id', resolvedTemplateId)
-              .order('order_index', { ascending: true })
-          : Promise.resolve({ data: null }),
-      ];
 
-      const [exRes, profileRes, historyRes, tempExRes, savedDraft] = await Promise.all([
-        ...promises,
-        resumeDraft ? loadActiveWorkoutDraft() : Promise.resolve(null),
-      ]);
+      if (useNetworkStore.getState().isOnline) {
+        const results = await Promise.allSettled([
+          supabase.from('exercises').select('*').eq('is_active', true).order('name', { ascending: true }),
+          user
+            ? supabase.from('profiles').select('*').eq('id', user.id).single()
+            : Promise.resolve({ data: null }),
+          user
+            ? supabase
+                .from('workout_sessions')
+                .select(
+                  'id, workout_id, started_at, completed_at, workout_session_exercises(exercise_id, exercises(name, muscle_groups), exercise_sets(weight_kg, reps_completed, is_warmup))'
+                )
+                .eq('user_id', user.id)
+                .order('started_at', { ascending: false })
+                .limit(25)
+            : Promise.resolve({ data: [] }),
+          isDbTemplate
+            ? supabase
+                .from('workout_exercises')
+                .select('*, exercises(*)')
+                .eq('workout_id', resolvedTemplateId)
+                .order('order_index', { ascending: true })
+            : Promise.resolve({ data: null }),
+        ]);
 
-      if (profileRes?.data) {
-        setUserProfile(profileRes.data);
+        const exData = results[0]?.status === 'fulfilled' ? results[0].value?.data : null;
+        const profData = results[1]?.status === 'fulfilled' ? results[1].value?.data : null;
+        const histData = results[2]?.status === 'fulfilled' ? results[2].value?.data : null;
+        const tplData = results[3]?.status === 'fulfilled' ? results[3].value?.data : null;
+
+        if (Array.isArray(exData) && exData.length > 0) fetchedExercises = exData;
+        if (profData) fetchedProfile = profData;
+        if (Array.isArray(histData)) fetchedHistory = histData;
+        if (Array.isArray(tplData) && tplData.length > 0) fetchedTemplateRows = tplData;
+
+        if (user && (profData || (Array.isArray(exData) && exData.length > 0))) {
+          writeOfflineCache(user.id, 'exercises', {
+            exercises: fetchedExercises,
+            userProfile: fetchedProfile,
+            rawHistorySessions: fetchedHistory,
+          }).catch(() => {});
+        }
       }
-      const mergedCatalogExercises = mergeExercisesWithCatalog(exRes?.data || []);
+
+      if (fetchedProfile) {
+        setUserProfile(fetchedProfile);
+      }
+      const mergedCatalogExercises = mergeExercisesWithCatalog(fetchedExercises || []);
       setExercises(mergedCatalogExercises);
 
-      const rawHistorySessions = historyRes?.data || [];
+      const rawHistorySessions = [
+        ...(overlay?.pendingWorkouts || []),
+        ...(fetchedHistory || []),
+      ];
       recentSessionsRef.current = rawHistorySessions;
       const historyMap = buildHistoryMap(rawHistorySessions);
       setHistoryByExerciseId(historyMap);
@@ -688,7 +725,26 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         return;
       }
 
-      let templateRows = Array.isArray(tempExRes?.data) ? tempExRes.data : [];
+      let templateRows = Array.isArray(fetchedTemplateRows) ? fetchedTemplateRows : [];
+
+      // Fallback to cached training templates or pending offline routines when offline
+      if (templateRows.length === 0 && resolvedTemplateId && user) {
+        const pendingRoutine = (overlay?.pendingRoutines || []).find(
+          (r) => r.id === resolvedTemplateId
+        );
+        if (pendingRoutine && Array.isArray(pendingRoutine.workout_exercises)) {
+          templateRows = pendingRoutine.workout_exercises;
+        } else {
+          const cachedTraining = await readOfflineCache(user.id, 'training');
+          const cachedTpl = (cachedTraining?.templates || []).find(
+            (t) => t.id === resolvedTemplateId
+          );
+          if (cachedTpl && Array.isArray(cachedTpl.workout_exercises)) {
+            templateRows = cachedTpl.workout_exercises;
+          }
+        }
+      }
+
       if (templateRows.length === 0 && resolvedTemplateId) {
         const builtinTpl = BUILTIN_WORKOUT_TEMPLATES.find(
           (t) =>
@@ -807,18 +863,8 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
     setAlertConfig({ visible: true, type, title, message });
   }, []);
 
-  const handleClosePress = () => {
-    if (saving) return;
-    if (sessionExercises.length === 0) {
-      navigation.goBack();
-      return;
-    }
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    setShowExitModal(true);
-  };
-
-  const handlePauseAndSaveDraft = async () => {
-    await saveActiveWorkoutDraft({
+  const buildCurrentDraftPayload = useCallback(
+    () => ({
       workoutName: activeWorkoutTitle,
       resolvedTemplateId,
       mode,
@@ -828,10 +874,79 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       workoutDateIso: workoutDate.toISOString(),
       sessionNotes,
       feeling,
-      sessionExercises,
+      sessionExercises: sessionExercisesRef.current,
+    }),
+    [activeWorkoutTitle, resolvedTemplateId, mode, startTime, endTime, workoutDate, sessionNotes, feeling]
+  );
+
+  // Immediately flush workout draft when app goes to background so last-second edits are never lost
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (
+        (nextState === 'background' || nextState === 'inactive') &&
+        hasHydratedRef.current &&
+        sessionExercisesRef.current.length > 0
+      ) {
+        saveActiveWorkoutDraft(buildCurrentDraftPayload());
+      }
     });
+    return () => sub?.remove?.();
+  }, [buildCurrentDraftPayload]);
+
+  // Guard Android hardware back button & iOS swipe-back during active workout
+  useEffect(() => {
+    const onHardwareBack = () => {
+      if (saving) return true;
+      if (showExerciseSearch) {
+        setShowExerciseSearch(false);
+        return true;
+      }
+      if (showRoutineModal) {
+        setShowRoutineModal(false);
+        return true;
+      }
+      if (showExitModal) {
+        setShowExitModal(false);
+        return true;
+      }
+      if (sessionExercisesRef.current.length > 0 && !allowExitRef.current) {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        setShowExitModal(true);
+        return true;
+      }
+      return false;
+    };
+
+    const backSub = BackHandler.addEventListener('hardwareBackPress', onHardwareBack);
+    const unsubBeforeRemove = navigation.addListener('beforeRemove', (e) => {
+      if (allowExitRef.current || sessionExercisesRef.current.length === 0) return;
+      e.preventDefault();
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      setShowExitModal(true);
+    });
+
+    return () => {
+      backSub.remove();
+      unsubBeforeRemove();
+    };
+  }, [navigation, saving, showExerciseSearch, showRoutineModal, showExitModal]);
+
+  const handleClosePress = () => {
+    if (saving) return;
+    if (sessionExercises.length === 0) {
+      allowExitRef.current = true;
+      navigation.goBack();
+      return;
+    }
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setShowExitModal(true);
+  };
+
+  const handlePauseAndSaveDraft = async () => {
+    await saveActiveWorkoutDraft(buildCurrentDraftPayload());
     setRestTimer((prev) => ({ ...prev, visible: false }));
     setShowExitModal(false);
+    allowExitRef.current = true;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     navigation.goBack();
   };
@@ -840,6 +955,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
     await clearActiveWorkoutDraft();
     setRestTimer((prev) => ({ ...prev, visible: false }));
     setShowExitModal(false);
+    allowExitRef.current = true;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     navigation.goBack();
   };
@@ -869,20 +985,42 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
     if (sessionExercises.length === 0) return;
 
     setSavingRoutine(true);
+    const muscleSet = new Set();
+    sessionExercises.forEach((ex) => {
+      (ex.muscle_groups || []).forEach((m) => {
+        if (m) muscleSet.add(String(m).toLowerCase());
+      });
+    });
+
+    const queueRoutineOffline = async (uid) => {
+      await enqueueOfflineAction(uid, 'SAVE_ROUTINE', {
+        localId: createOfflineId('routine'),
+        name: cleanTitle,
+        description: `${sessionExercises.length} exercises • Custom Routine`,
+        target_muscle_groups: Array.from(muscleSet).slice(0, 5),
+        sessionExercises,
+      });
+      setActiveWorkoutTitle(cleanTitle);
+      setShowRoutineModal(false);
+      showAlert(
+        'Routine Saved Offline',
+        `"${cleanTitle}" is saved on your device and will sync automatically when you are back online.`,
+        'success'
+      );
+    };
+
     try {
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Please sign in again to save routines.');
 
+      if (!useNetworkStore.getState().isOnline) {
+        await queueRoutineOffline(user.id);
+        return;
+      }
+
       const resolvedExerciseIds = await Promise.all(
         sessionExercises.map((ex) => ensureDatabaseExerciseId(ex, user.id))
       );
-
-      const muscleSet = new Set();
-      sessionExercises.forEach((ex) => {
-        (ex.muscle_groups || []).forEach((m) => {
-          if (m) muscleSet.add(String(m).toLowerCase());
-        });
-      });
 
       const { data: createdWorkout, error: wErr } = await supabase
         .from('workouts')
@@ -935,6 +1073,11 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         'success'
       );
     } catch (err) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(err)) {
+        await queueRoutineOffline(user.id);
+        return;
+      }
       if (__DEV__) console.error('Save routine error:', err);
       showAlert('Could Not Save Routine', err?.message || 'Please check your connection and try again.');
     } finally {
@@ -1006,6 +1149,26 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
     }
 
     setCreatingCustom(true);
+    const targetMuscle = selectedMuscleFilter !== 'All' ? selectedMuscleFilter : 'chest';
+
+    const addLocalOfflineExercise = (uid) => {
+      const localEx = {
+        id: createOfflineId('ex'),
+        name: trimmedName,
+        category: 'strength',
+        equipment_type: 'free_weight',
+        muscle_groups: [targetMuscle],
+        is_active: true,
+        created_by: uid,
+      };
+      setExercises((prev) => {
+        const next = [localEx, ...prev];
+        next.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+        return next;
+      });
+      addExercise(localEx);
+    };
+
     try {
       const user = await getAuthenticatedUser();
       if (!user) {
@@ -1013,7 +1176,11 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         return;
       }
 
-      const targetMuscle = selectedMuscleFilter !== 'All' ? selectedMuscleFilter : 'chest';
+      if (!useNetworkStore.getState().isOnline) {
+        addLocalOfflineExercise(user.id);
+        return;
+      }
+
       const { data: createdEx, error } = await supabase
         .from('exercises')
         .insert({
@@ -1038,6 +1205,11 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         addExercise(createdEx);
       }
     } catch (err) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(err)) {
+        addLocalOfflineExercise(user.id);
+        return;
+      }
       if (__DEV__) console.error('Custom exercise insert error:', err);
       showAlert('Could Not Create', err?.message || 'Unable to save custom exercise right now.');
     } finally {
@@ -1354,19 +1526,54 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   const saveWorkout = async () => {
     if (!validateWorkout() || saving) return;
     setSaving(true);
+
+    const startD = parseInputTime(startTime);
+    const endD = parseInputTime(endTime);
+    if (endD < startD) {
+      startD.setDate(startD.getDate() - 1);
+    }
+    const durSeconds = durationMinutes * 60;
+    const totalSessionVol = totalVolume;
+    const cleanCalories = Math.min(25000, Math.max(0, parseInt(calories, 10) || 0));
+    const cleanNotes = sessionNotes.trim().slice(0, 1000);
+
+    const workoutQueuePayload = {
+      localId: createOfflineId('workout'),
+      workoutName: activeWorkoutTitle || workoutName || 'Workout Session',
+      resolvedTemplateId: isValidUuid(resolvedTemplateId) ? resolvedTemplateId : null,
+      started_at: startD.toISOString(),
+      completed_at: endD.toISOString(),
+      duration_seconds: Math.min(86400, Math.max(0, durSeconds)),
+      notes: cleanNotes,
+      feeling,
+      calories_burned: cleanCalories,
+      sessionExercises,
+    };
+
+    const finishSaveOffline = async (userId, partialSessionId = null) => {
+      await enqueueOfflineAction(userId, 'SAVE_WORKOUT', workoutQueuePayload, {
+        partialState: partialSessionId ? { createdSessionId: partialSessionId } : null,
+      });
+      await clearActiveWorkoutDraft();
+      setRestTimer((prev) => ({ ...prev, visible: false }));
+      allowExitRef.current = true;
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'MainTabs', params: { screen: 'History' } }],
+      });
+    };
+
+    let createdSessionId = null;
+
     try {
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Auth expired');
 
-      const startD = parseInputTime(startTime);
-      const endD = parseInputTime(endTime);
-
-      if (endD < startD) {
-        startD.setDate(startD.getDate() - 1);
+      if (!useNetworkStore.getState().isOnline) {
+        await finishSaveOffline(user.id);
+        return;
       }
-
-      const durSeconds = durationMinutes * 60;
-      const totalSessionVol = totalVolume;
 
       const [resolvedExerciseIds, sessionRes] = await Promise.all([
         Promise.all(sessionExercises.map((ex) => ensureDatabaseExerciseId(ex, user.id))),
@@ -1379,9 +1586,9 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
             completed_at: endD.toISOString(),
             duration_seconds: Math.min(86400, Math.max(0, durSeconds)),
             status: 'completed',
-            notes: sessionNotes.trim().slice(0, 1000),
+            notes: cleanNotes,
             feeling,
-            calories_burned: Math.min(25000, Math.max(0, parseInt(calories, 10) || 0)),
+            calories_burned: cleanCalories,
           })
           .select()
           .single(),
@@ -1389,6 +1596,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
 
       const { data: session, error: sErr } = sessionRes;
       if (sErr) throw sErr;
+      createdSessionId = session.id;
 
       const sessionExercisesPayload = sessionExercises.map((_, i) => ({
         session_id: session.id,
@@ -1457,12 +1665,18 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       ]);
 
       setRestTimer((prev) => ({ ...prev, visible: false }));
+      allowExitRef.current = true;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       navigation.reset({
         index: 0,
         routes: [{ name: 'MainTabs', params: { screen: 'History' } }],
       });
     } catch (e) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(e)) {
+        await finishSaveOffline(user.id, createdSessionId);
+        return;
+      }
       if (__DEV__) console.error('saveWorkout error:', e);
       showAlert('Error', 'Could not save workout. Try again.');
     } finally {

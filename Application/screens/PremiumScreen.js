@@ -35,6 +35,8 @@ import {
   restoreUserPurchases,
   redeemPromoCode,
 } from '../services/billingService';
+import { useNetworkStore, checkConnectivityNow } from '../services/networkService';
+import { safeOpenUrl } from '../utils/linking';
 
 const PRIVACY_URL = 'https://gymgo.milanwebportal.com/privacy.html';
 const TERMS_URL = 'https://gymgo.milanwebportal.com/terms.html';
@@ -69,8 +71,25 @@ export default function PremiumScreen({ navigation }) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
 
+  const ensureOnlineForBilling = async () => {
+    if (useNetworkStore.getState().isOnline) return true;
+    const online = await checkConnectivityNow(3000);
+    if (!online) {
+      setStatusModal({
+        visible: true,
+        type: 'info',
+        title: 'Offline Mode',
+        message: 'An active internet connection is required for subscriptions, restoring purchases, and promo codes.',
+        activated: false,
+      });
+      return false;
+    }
+    return true;
+  };
+
   const handleStartMembership = async () => {
     if (purchasing) return;
+    if (!(await ensureOnlineForBilling())) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     setPurchasing(true);
 
@@ -102,6 +121,7 @@ export default function PremiumScreen({ navigation }) {
 
   const handleRestore = async () => {
     if (restoring) return;
+    if (!(await ensureOnlineForBilling())) return;
     setRestoring(true);
     const res = await restoreUserPurchases(userId);
     setRestoring(false);
@@ -128,6 +148,7 @@ export default function PremiumScreen({ navigation }) {
 
   const handleRedeemPromo = async () => {
     if (!promoCode.trim() || redeeming) return;
+    if (!(await ensureOnlineForBilling())) return;
     setRedeeming(true);
     const res = await redeemPromoCode(promoCode, null);
     setRedeeming(false);
@@ -452,12 +473,12 @@ export default function PremiumScreen({ navigation }) {
                 {restoring ? 'Restoring...' : 'Restore'}
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity activeOpacity={0.85} onPress={() => Linking.openURL(TERMS_URL)} className="py-1">
+            <TouchableOpacity activeOpacity={0.85} onPress={() => safeOpenUrl(TERMS_URL)} className="py-1">
               <Text className="text-white text-[10px] font-black uppercase tracking-widest">
                 Terms
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity activeOpacity={0.85}  onPress={() => Linking.openURL(PRIVACY_URL)} className="py-1">
+            <TouchableOpacity activeOpacity={0.85}  onPress={() => safeOpenUrl(PRIVACY_URL)} className="py-1">
               <Text className="text-white text-[10px] font-black uppercase tracking-widest">
                 Privacy
               </Text>

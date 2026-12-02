@@ -18,9 +18,11 @@ export default function HydrationModal({
 }) {
   const [rendered, setRendered] = useState(visible);
   const progress = useRef(new Animated.Value(0)).current;
+  const submittedRef = useRef(false);
 
   useEffect(() => {
     if (visible) {
+      submittedRef.current = false;
       setRendered(true);
       progress.stopAnimation();
       progress.setValue(0);
@@ -116,6 +118,8 @@ export default function HydrationModal({
                 activeOpacity={0.85}
                 key={amt}
                 onPress={() => {
+                  if (submittedRef.current) return;
+                  submittedRef.current = true;
                   onAddWater(amt);
                   onClose();
                 }}

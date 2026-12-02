@@ -28,6 +28,8 @@ import {
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../supabaseClient';
 import { useOnboardingStore } from '../store/useOnboardingStore';
+import { isNetworkError, useNetworkStore, checkConnectivityNow } from '../services/networkService';
+import { safeOpenUrl } from '../utils/linking';
 
 const PRIVACY_URL = 'https://gymgo.milanwebportal.com/privacy.html';
 const TERMS_URL = 'https://gymgo.milanwebportal.com/terms.html';
@@ -149,6 +151,14 @@ export default function AuthScreen() {
   async function handleAuth() {
     if (!validateForm()) return;
 
+    if (!useNetworkStore.getState().isOnline) {
+      const online = await checkConnectivityNow(3000);
+      if (!online) {
+        showAlert('No internet connection. Connect to Wi-Fi or mobile data to sign in.');
+        return;
+      }
+    }
+
     if (view === 'login' && Date.now() < loginLockedUntilRef.current) {
       const waitSec = Math.max(1, Math.ceil((loginLockedUntilRef.current - Date.now()) / 1000));
       showAlert(`Too many failed attempts. Please wait ${waitSec}s before trying again.`);
@@ -217,7 +227,11 @@ export default function AuthScreen() {
         }
       }
     } catch (err) {
-      showAlert(err?.message || 'Authentication error. Check your internet connection.');
+      showAlert(
+        isNetworkError(err)
+          ? 'No internet connection. Please check your network and try again.'
+          : err?.message || 'Authentication error. Check your internet connection.'
+      );
     } finally {
       setLoading(false);
     }
@@ -228,6 +242,14 @@ export default function AuthScreen() {
     if (token.length !== 6) {
       showAlert('Please enter a 6-digit verification code');
       return;
+    }
+
+    if (!useNetworkStore.getState().isOnline) {
+      const online = await checkConnectivityNow(3000);
+      if (!online) {
+        showAlert('No internet connection. Connect to verify your email.');
+        return;
+      }
     }
 
     setLoading(true);
@@ -242,13 +264,21 @@ export default function AuthScreen() {
       });
 
       if (error) {
-        showAlert(error.message);
+        showAlert(
+          isNetworkError(error)
+            ? 'No internet connection. Please try again once online.'
+            : error.message
+        );
       } else if (session) {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         showAlert('Email verified successfully!', 'success');
       }
     } catch (err) {
-      showAlert(err?.message || 'Verification failed.');
+      showAlert(
+        isNetworkError(err)
+          ? 'No internet connection. Please try again once online.'
+          : err?.message || 'Verification failed.'
+      );
     } finally {
       setLoading(false);
     }
@@ -256,6 +286,15 @@ export default function AuthScreen() {
 
   async function handleResendCode() {
     if (resendTimer > 0 || loading) return;
+
+    if (!useNetworkStore.getState().isOnline) {
+      const online = await checkConnectivityNow(3000);
+      if (!online) {
+        showAlert('No internet connection. Connect to resend the code.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const { error } = await supabase.auth.resend({
@@ -263,13 +302,21 @@ export default function AuthScreen() {
         email: email.trim().toLowerCase(),
       });
       if (error) {
-        showAlert(error.message);
+        showAlert(
+          isNetworkError(error)
+            ? 'No internet connection. Please try again once online.'
+            : error.message
+        );
       } else {
         showAlert('Verification code resent!', 'success');
         setResendTimer(30);
       }
     } catch (err) {
-      showAlert(err?.message || 'Unable to resend verification code. Check your connection.');
+      showAlert(
+        isNetworkError(err)
+          ? 'No internet connection. Please try again once online.'
+          : err?.message || 'Unable to resend verification code. Check your connection.'
+      );
     } finally {
       setLoading(false);
     }
@@ -286,6 +333,14 @@ export default function AuthScreen() {
       return;
     }
 
+    if (!useNetworkStore.getState().isOnline) {
+      const online = await checkConnectivityNow(3000);
+      if (!online) {
+        showAlert('No internet connection. Connect to reset your password.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(
@@ -293,13 +348,21 @@ export default function AuthScreen() {
         { redirectTo: AUTH_REDIRECT_URL }
       );
       if (error) {
-        showAlert(error.message);
+        showAlert(
+          isNetworkError(error)
+            ? 'No internet connection. Please try again once online.'
+            : error.message
+        );
       } else {
         showAlert('Password reset link sent to your email!', 'success');
         setView('login');
       }
     } catch (err) {
-      showAlert(err?.message || 'Unable to send reset link. Check your connection.');
+      showAlert(
+        isNetworkError(err)
+          ? 'No internet connection. Please try again once online.'
+          : err?.message || 'Unable to send reset link. Check your connection.'
+      );
     } finally {
       setLoading(false);
     }
@@ -544,14 +607,14 @@ export default function AuthScreen() {
                   <Text className="text-gray-600 text-[13px] font-medium flex-1">
                     I agree to the{' '}
                     <Text
-                      onPress={() => Linking.openURL(PRIVACY_URL)}
+                      onPress={() => safeOpenUrl(PRIVACY_URL)}
                       className="text-[#FF5722] font-black"
                     >
                       Privacy Policy
                     </Text>{' '}
                     and{' '}
                     <Text
-                      onPress={() => Linking.openURL(TERMS_URL)}
+                      onPress={() => safeOpenUrl(TERMS_URL)}
                       className="text-[#FF5722] font-black"
                     >
                       Terms of Service

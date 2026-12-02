@@ -42,6 +42,9 @@ import {
   Mail,
 } from 'lucide-react-native';
 import FadeInView from '../components/FadeInView';
+import { readOfflineCache, writeOfflineCache } from '../services/offlineCache';
+import { useNetworkStore, isNetworkError } from '../services/networkService';
+import { safeOpenUrl } from '../utils/linking';
 
 const SUPPORT_URL = 'https://gymgo.milanwebportal.com/support.html';
 const COACH_EMAIL = 'contact@milanwebportal.com';
@@ -76,11 +79,30 @@ export default function TrainerDetailScreen({ navigation, route }) {
 
   const fetchTrainerContent = async () => {
     try {
-      if (!hasLoadedOnceRef.current) {
-        setLoading(true);
-      }
       const user = await getAuthenticatedUser();
       setCurrentUser(user);
+
+      const cacheNamespace = `trainer_detail_${trainer?.id || 'team'}`;
+      const cached = user ? await readOfflineCache(user.id, cacheNamespace) : null;
+
+      if (!hasLoadedOnceRef.current) {
+        if (cached) {
+          setIsUserPremium(Boolean(cached.isUserPremium));
+          setTrainerDetails(cached.trainerDetails || null);
+          setPrograms(cached.programs || []);
+          setUserPurchases(cached.userPurchases || []);
+          setEpisodeCounts(cached.episodeCounts || {});
+          setReviewsList(cached.reviewsList || []);
+          setLoading(false);
+          hasLoadedOnceRef.current = true;
+        } else {
+          setLoading(true);
+        }
+      }
+
+      if (!useNetworkStore.getState().isOnline) {
+        return;
+      }
 
       const isTeam = Boolean(trainer?.isGymGoTeam);
 
@@ -120,9 +142,10 @@ export default function TrainerDetailScreen({ navigation, route }) {
 
       let activePrograms = [];
       let trainerUserId = null;
+      let nextTrainerDetails = null;
       if (isTeam) {
         activePrograms = primaryRes?.data || [];
-        setTrainerDetails({
+        nextTrainerDetails = {
           id: 'gymgo-team',
           isGymGoTeam: true,
           currency: 'USD',
@@ -137,18 +160,21 @@ export default function TrainerDetailScreen({ navigation, route }) {
             is_verified: true,
             email: COACH_EMAIL,
           },
-        });
+        };
+        setTrainerDetails(nextTrainerDetails);
         setPrograms(activePrograms);
       } else if (primaryRes?.data) {
         const tpData = primaryRes.data;
         trainerUserId = tpData.user_id || null;
+        nextTrainerDetails = tpData;
         setTrainerDetails(tpData);
         activePrograms = (tpData.training_programs || []).filter((p) => p.is_active !== false);
         setPrograms(activePrograms);
       }
 
+      const nextPurchases = purchasesRes?.data ? purchasesRes.data.map((p) => p.program_id) : [];
       if (purchasesRes?.data) {
-        setUserPurchases(purchasesRes.data.map((p) => p.program_id));
+        setUserPurchases(nextPurchases);
       }
 
       const progIds = activePrograms.map((p) => p.id);
@@ -164,20 +190,18 @@ export default function TrainerDetailScreen({ navigation, route }) {
       ]);
 
       if (!isTeam && primaryRes?.data && trainerUserId) {
-        setTrainerDetails((prev) =>
-          prev
-            ? {
-                ...prev,
-                profiles: profileCardsMap.get(trainerUserId) || null,
-              }
-            : prev
-        );
+        nextTrainerDetails = {
+          ...nextTrainerDetails,
+          profiles: profileCardsMap.get(trainerUserId) || null,
+        };
+        setTrainerDetails(nextTrainerDetails);
       }
 
       if (progIds.length > 0) {
         setEpisodeCounts(countsMap);
       }
 
+      let nextReviews = [];
       if (!isTeam && revData.length > 0) {
         const profilesMap = {};
         profileCardsMap.forEach((rp, id) => {
@@ -189,11 +213,11 @@ export default function TrainerDetailScreen({ navigation, route }) {
           profilesMap[id] = `${rp.first_name || 'Athlete'} ${lastInitial}`.trim();
         });
 
-        const enriched = revData.map((r) => ({
+        nextReviews = revData.map((r) => ({
           ...r,
           authorName: profilesMap[r.user_id] || 'Verified Athlete',
         }));
-        setReviewsList(enriched);
+        setReviewsList(nextReviews);
 
         if (user) {
           const mine = revData.find((r) => r.user_id === user.id);
@@ -204,6 +228,24 @@ export default function TrainerDetailScreen({ navigation, route }) {
         }
       } else {
         setReviewsList([]);
+      }
+
+      if (user && nextTrainerDetails) {
+        const resolvedPremium = userProfileRes?.data
+          ? Boolean(
+              userProfileRes.data.is_premium ||
+                userProfileRes.data.role === 'trainer' ||
+                userProfileRes.data.role === 'admin'
+            )
+          : isUserPremium;
+        writeOfflineCache(user.id, cacheNamespace, {
+          isUserPremium: resolvedPremium,
+          trainerDetails: nextTrainerDetails,
+          programs: activePrograms,
+          userPurchases: nextPurchases,
+          episodeCounts: countsMap,
+          reviewsList: nextReviews,
+        }).catch(() => {});
       }
       hasLoadedOnceRef.current = true;
     } catch (error) {
@@ -220,6 +262,11 @@ export default function TrainerDetailScreen({ navigation, route }) {
   );
 
   const submitReview = async () => {
+    if (!useNetworkStore.getState().isOnline) {
+      showStatus('error', 'Offline Mode', 'An internet connection is required to post a review.');
+      return;
+    }
+
     if (!currentUser) {
       showStatus('error', 'Authentication Required', 'Please log in to leave a trainer review.');
       return;
@@ -280,11 +327,11 @@ export default function TrainerDetailScreen({ navigation, route }) {
     const phone = trainerDetails?.profiles?.phone;
     const email = trainerDetails?.profiles?.email;
     if (phone) {
-      Linking.openURL(`tel:${phone}`);
+      safeOpenUrl(`tel:${phone}`);
     } else if (email) {
-      Linking.openURL(`mailto:${email}?subject=GymGo%201-on-1%20Training%20Inquiry`);
+      safeOpenUrl(`mailto:${email}?subject=GymGo%201-on-1%20Training%20Inquiry`);
     } else {
-      Linking.openURL(SUPPORT_URL);
+      safeOpenUrl(SUPPORT_URL);
     }
   };
 

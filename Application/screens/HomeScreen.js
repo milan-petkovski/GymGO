@@ -12,6 +12,7 @@ import {
   RefreshControl,
   Modal,
   Platform,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -57,8 +58,25 @@ import FoodLogModal from '../components/FoodLogModal';
 import HydrationModal from '../components/HydrationModal';
 import { calculateNutritionTargets, calculateStreak } from '../services/smartEngine';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
+import { safeOpenUrl } from '../utils/linking';
 import { loadActiveWorkoutDraft, clearActiveWorkoutDraft } from '../services/activeWorkoutStorage';
 import { syncSmartNotifications } from '../services/smartNotifications';
+import {
+  readOfflineCache,
+  writeOfflineCache,
+  writeEntitlementCache,
+} from '../services/offlineCache';
+import {
+  enqueueOfflineAction,
+  getPendingOverlay,
+  createOfflineId,
+  flushOfflineQueue,
+} from '../services/offlineQueue';
+import {
+  isNetworkError,
+  onOfflineSyncComplete,
+  useNetworkStore,
+} from '../services/networkService';
 
 const COACH_EMAIL = 'contact@milanwebportal.com';
 const GYMGO_TEAM_IMG = require('../assets/gymgo-team.jpg');
@@ -269,10 +287,25 @@ export default function HomeScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [showFoodModal, setShowFoodModal] = useState(false);
   const [showWaterModal, setShowWaterModal] = useState(false);
+  const [toastMsg, setToastMsg] = useState('');
+  const toastTimerRef = useRef(null);
   const isFocusedRef = useRef(false);
   const hasLoadedOnceRef = useRef(false);
   const lastFetchAtRef = useRef(0);
   const smartSyncContextRef = useRef({ sessions: [], goal: 'muscle_gain' });
+
+  const showQuickToast = useCallback((msg) => {
+    if (!msg) return;
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(''), 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!loading) {
@@ -344,16 +377,83 @@ export default function HomeScreen({ navigation }) {
 
   const fetchUserData = useCallback(async () => {
     try {
-      if (!hasLoadedOnceRef.current) {
-        setLoading(true);
-      }
       const user = await getAuthenticatedUser();
       if (!user) return;
 
       const todayStart = startOfDay(new Date());
+      const todayStartMs = todayStart.getTime();
+      const todayDateKey = format(todayStart, 'yyyy-MM-dd');
       const localStart = todayStart.toISOString();
 
       const sum = (arr, key) => (arr || []).reduce((acc, curr) => acc + (Number(curr[key]) || 0), 0);
+
+      const applyCachedSnapshot = (cached, overlay) => {
+        if (!cached) return false;
+        const isSameDayCache = cached.dateKey === todayDateKey;
+        const baseIntake = isSameDayCache ? Number(cached.stats?.todayIntake) || 0 : 0;
+        const baseWater = isSameDayCache ? Number(cached.stats?.waterIntake) || 0 : 0;
+        const baseTodayBurned = isSameDayCache ? Number(cached.stats?.todayCalories) || 0 : 0;
+
+        const pendingMealsCal = sum(overlay?.pendingMealsToday, 'calories');
+        const pendingWaterMl = Number(overlay?.pendingWaterTodayMl) || 0;
+        const pendingWorkouts = overlay?.pendingWorkouts || [];
+        const pendingTodayWorkouts = pendingWorkouts.filter(
+          (w) => w.started_at && new Date(w.started_at).getTime() >= todayStartMs
+        );
+        const pendingBurnedToday = sum(pendingTodayWorkouts, 'calories_burned');
+
+        const mergedRecent = [...pendingWorkouts, ...(cached.recentActivity || [])]
+          .filter((s) => !overlay?.deletedSessionIds?.has(s.id))
+          .slice(0, 3);
+
+        const nextWeight =
+          overlay?.latestWeightEntry?.weight_kg ??
+          overlay?.pendingProfilePatch?.weight_kg ??
+          cached.stats?.weight ??
+          null;
+
+        const nextFirstName =
+          overlay?.pendingProfilePatch?.first_name ?? cached.userName ?? '';
+
+        setUserName(nextFirstName);
+        setIsPremium(Boolean(cached.isPremium));
+        setActivePrograms(cached.activePrograms || []);
+        setTrainers(cached.trainers || []);
+        setRecentActivity(mergedRecent);
+        setFaqs(cached.faqs || []);
+        setStats({
+          ...(cached.stats || {}),
+          todayCalories: baseTodayBurned + pendingBurnedToday,
+          todayIntake: baseIntake + pendingMealsCal,
+          waterIntake: baseWater + pendingWaterMl,
+          sessionCount: Math.max(
+            0,
+            (Number(cached.stats?.sessionCount) || 0) +
+              pendingWorkouts.length -
+              (overlay?.deletedSessionIds?.size || 0)
+          ),
+          weight: nextWeight,
+        });
+        return true;
+      };
+
+      const overlayBefore = await getPendingOverlay(user.id, todayStartMs);
+      const cachedHome = await readOfflineCache(user.id, 'home');
+      const hydratedFromCache = !hasLoadedOnceRef.current && applyCachedSnapshot(cachedHome, overlayBefore);
+
+      if (hydratedFromCache) {
+        setLoading(false);
+        hasLoadedOnceRef.current = true;
+      } else if (!hasLoadedOnceRef.current) {
+        setLoading(true);
+      }
+
+      if (!useNetworkStore.getState().isOnline) {
+        if (cachedHome) {
+          applyCachedSnapshot(cachedHome, overlayBefore);
+        }
+        return;
+      }
 
       const results = await Promise.allSettled([
         supabase.from('profiles').select('*').eq('id', user.id).single(),
@@ -426,6 +526,14 @@ export default function HomeScreen({ navigation }) {
       const rawAllProgramsData = unwrap(11) || [];
       const healthResult = unwrap(12);
 
+      // If network failed and profile could not be fetched, keep cached data intact instead of wiping UI to zeros
+      if (!profile) {
+        if (cachedHome) {
+          applyCachedSnapshot(cachedHome, overlayBefore);
+        }
+        return;
+      }
+
       const publicCardUserIds = [
         ...rawTrainersData.map((t) => t.user_id).filter(Boolean),
         ...rawAllProgramsData.map((p) => p.trainer_profiles?.user_id).filter(Boolean),
@@ -449,19 +557,30 @@ export default function HomeScreen({ navigation }) {
           : null,
       }));
 
-      const detailedRecent = history || [];
-      const rawAllSessions = allSessionsData || [];
-      const allSessions =
+      const overlay = await getPendingOverlay(user.id, todayStartMs);
+
+      const detailedRecent = (history || []).filter((s) => !overlay.deletedSessionIds.has(s.id));
+      const rawAllSessions = (allSessionsData || []).filter((s) => !overlay.deletedSessionIds.has(s.id));
+      const serverAllSessions =
         detailedRecent.length > 0 && rawAllSessions.length >= detailedRecent.length
           ? [...detailedRecent, ...rawAllSessions.slice(detailedRecent.length)]
           : rawAllSessions.length > 0
             ? rawAllSessions
             : detailedRecent;
+      const allSessions = [...overlay.pendingWorkouts, ...serverAllSessions];
       const todaySessions = allSessions.filter(
-        (s) => s.started_at && new Date(s.started_at).getTime() >= todayStart.getTime()
+        (s) => s.started_at && new Date(s.started_at).getTime() >= todayStartMs
+      );
+      const serverTodaySessions = serverAllSessions.filter(
+        (s) => s.started_at && new Date(s.started_at).getTime() >= todayStartMs
       );
 
-      const latestWeight = measurements?.[0]?.weight_kg || profile?.weight_kg || 80;
+      const latestWeight =
+        overlay.latestWeightEntry?.weight_kg ||
+        overlay.pendingProfilePatch?.weight_kg ||
+        measurements?.[0]?.weight_kg ||
+        profile?.weight_kg ||
+        80;
       const profileWithLatestWeight = { ...(profile || {}), weight_kg: latestWeight };
       const goalType = activeGoals?.[0]?.type || profile?.goal || 'muscle_gain';
       const nutritionTargets = calculateNutritionTargets(
@@ -473,7 +592,8 @@ export default function HomeScreen({ navigation }) {
       const hasEliteAccess = Boolean(
         profile?.is_premium || profile?.role === 'trainer' || profile?.role === 'admin'
       );
-      const purchasedSet = new Set((purchases || []).map((p) => p.program_id).filter(Boolean));
+      const purchasedIds = (purchases || []).map((p) => p.program_id).filter(Boolean);
+      const purchasedSet = new Set(purchasedIds);
       const accessiblePrograms = (allProgramsData || [])
         .filter(
           (p) => hasEliteAccess || !p.is_premium || Number(p.price) === 0 || purchasedSet.has(p.id)
@@ -487,10 +607,12 @@ export default function HomeScreen({ navigation }) {
         liveSteps = healthResult.totalSteps;
       }
 
-      const nextTodayIntake = sum(nutrition, 'calories');
-      const nextWaterIntake = sum(hydration, 'amount_ml');
+      const serverTodayIntake = sum(nutrition, 'calories');
+      const serverWaterIntake = sum(hydration, 'amount_ml');
+      const nextTodayIntake = serverTodayIntake + sum(overlay.pendingMealsToday, 'calories');
+      const nextWaterIntake = serverWaterIntake + overlay.pendingWaterTodayMl;
 
-      setStats({
+      const nextStats = {
         todayCalories: sum(todaySessions, 'calories_burned'),
         todayIntake: nextTodayIntake,
         waterIntake: nextWaterIntake,
@@ -504,7 +626,9 @@ export default function HomeScreen({ navigation }) {
         latestAchievement: achievements?.[0]?.achievements || null,
         healthConnected: Boolean(profile?.google_fit_connected),
         streak: calculateStreak(allSessions),
-      });
+      };
+
+      setStats(nextStats);
 
       smartSyncContextRef.current = {
         sessions: allSessions,
@@ -525,26 +649,49 @@ export default function HomeScreen({ navigation }) {
         requestPermission: !hasLoadedOnceRef.current,
       }).catch(() => {});
 
-      if (profile) {
-        setUserName(profile.first_name || '');
-        setIsPremium(hasEliteAccess);
-      }
+      const resolvedFirstName = overlay.pendingProfilePatch?.first_name || profile.first_name || '';
+      setUserName(resolvedFirstName);
+      setIsPremium(hasEliteAccess);
 
-      setTrainers(
-        (trainersData || []).map((t) => ({
-          id: t.id,
-          name: t.profiles ? `${t.profiles.first_name || ''} ${t.profiles.last_name || ''}`.trim() || 'Trainer' : 'Trainer',
-          specialty: t.specializations?.[0] || 'Expert Coach',
-          image:
-            t.profiles?.avatar_url ||
-            'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=400&q=80',
-          rating: t.rating_avg || 5.0,
-          is_verified: Boolean(t.profiles?.is_verified),
-        }))
-      );
+      const mappedTrainers = (trainersData || []).map((t) => ({
+        id: t.id,
+        name: t.profiles
+          ? `${t.profiles.first_name || ''} ${t.profiles.last_name || ''}`.trim() || 'Trainer'
+          : 'Trainer',
+        specialty: t.specializations?.[0] || 'Expert Coach',
+        image: t.profiles?.avatar_url || null,
+        rating: t.rating_avg || 5.0,
+        is_verified: Boolean(t.profiles?.is_verified),
+      }));
 
-      setRecentActivity(detailedRecent.slice(0, 3));
+      setTrainers(mappedTrainers);
+      const nextRecent = [...overlay.pendingWorkouts, ...detailedRecent].slice(0, 3);
+      setRecentActivity(nextRecent);
       setFaqs(faqsData || []);
+
+      // Persist clean server snapshot (without pending overlay) so future offline merges never double-count
+      writeOfflineCache(user.id, 'home', {
+        dateKey: todayDateKey,
+        userName: profile.first_name || '',
+        isPremium: hasEliteAccess,
+        activePrograms: accessiblePrograms,
+        trainers: mappedTrainers,
+        recentActivity: detailedRecent.slice(0, 3),
+        faqs: faqsData || [],
+        stats: {
+          ...nextStats,
+          todayCalories: sum(serverTodaySessions, 'calories_burned'),
+          todayIntake: serverTodayIntake,
+          waterIntake: serverWaterIntake,
+          sessionCount: serverAllSessions.length,
+          weight: measurements?.[0]?.weight_kg || profile?.weight_kg || 80,
+        },
+      }).catch(() => {});
+
+      writeEntitlementCache(user.id, {
+        isPremium: hasEliteAccess,
+        purchasedProgramIds: purchasedIds,
+      }).catch(() => {});
     } catch {
       // Silent production guard
     } finally {
@@ -563,18 +710,37 @@ export default function HomeScreen({ navigation }) {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setStats((prev) => ({ ...prev, todayIntake: prev.todayIntake + safeCalories }));
 
+    const mealPayload = {
+      name: String(name || 'Quick Meal').trim(),
+      type: type || 'Lunch',
+      calories: safeCalories,
+      protein: Math.max(0, Number(protein) || 0),
+      carbs: Math.max(0, Number(carbs) || 0),
+      fats: Math.max(0, Number(fats) || 0),
+      logged_at: new Date().toISOString(),
+    };
+
     try {
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Not authenticated');
 
+      if (!useNetworkStore.getState().isOnline) {
+        await enqueueOfflineAction(user.id, 'LOG_MEAL', {
+          ...mealPayload,
+          localId: createOfflineId('meal'),
+        });
+        showQuickToast('Meal saved offline • Will sync when online');
+        return true;
+      }
+
       const { error } = await supabase.from('nutrition_logs').insert({
         user_id: user.id,
-        name: String(name || 'Quick Meal').trim(),
-        type: type || 'Lunch',
-        calories: safeCalories,
-        protein: Math.max(0, Number(protein) || 0),
-        carbs: Math.max(0, Number(carbs) || 0),
-        fats: Math.max(0, Number(fats) || 0),
+        name: mealPayload.name,
+        type: mealPayload.type,
+        calories: mealPayload.calories,
+        protein: mealPayload.protein,
+        carbs: mealPayload.carbs,
+        fats: mealPayload.fats,
       });
 
       if (error) throw error;
@@ -586,7 +752,17 @@ export default function HomeScreen({ navigation }) {
       }).catch(() => {});
       return true;
     } catch (e) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(e)) {
+        await enqueueOfflineAction(user.id, 'LOG_MEAL', {
+          ...mealPayload,
+          localId: createOfflineId('meal'),
+        });
+        showQuickToast('Meal saved offline • Will sync when online');
+        return true;
+      }
       setStats((prev) => ({ ...prev, todayIntake: Math.max(0, prev.todayIntake - safeCalories) }));
+      showQuickToast('Could not save meal. Please try again.');
       if (__DEV__) console.error(e);
       return false;
     }
@@ -599,9 +775,20 @@ export default function HomeScreen({ navigation }) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setStats((prev) => ({ ...prev, waterIntake: prev.waterIntake + ml }));
 
+    const loggedAt = new Date().toISOString();
+
     try {
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Not authenticated');
+
+      if (!useNetworkStore.getState().isOnline) {
+        await enqueueOfflineAction(user.id, 'LOG_WATER', {
+          amount_ml: ml,
+          logged_at: loggedAt,
+        });
+        showQuickToast(`+${ml}ml saved offline • Will sync when online`);
+        return;
+      }
 
       const { error } = await supabase.from('hydration_logs').insert({
         user_id: user.id,
@@ -616,10 +803,41 @@ export default function HomeScreen({ navigation }) {
         force: true,
       }).catch(() => {});
     } catch (e) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(e)) {
+        await enqueueOfflineAction(user.id, 'LOG_WATER', {
+          amount_ml: ml,
+          logged_at: loggedAt,
+        });
+        showQuickToast(`+${ml}ml saved offline • Will sync when online`);
+        return;
+      }
       setStats((prev) => ({ ...prev, waterIntake: Math.max(0, prev.waterIntake - ml) }));
+      showQuickToast('Could not save water intake. Please try again.');
       if (__DEV__) console.error(e);
     }
   };
+
+  const lastLoadedDateRef = useRef(format(new Date(), 'yyyy-MM-dd'));
+
+  useEffect(() => {
+    const unsubSync = onOfflineSyncComplete(() => {
+      fetchUserData();
+    });
+    const appSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        const currentDateKey = format(new Date(), 'yyyy-MM-dd');
+        if (currentDateKey !== lastLoadedDateRef.current) {
+          lastLoadedDateRef.current = currentDateKey;
+          fetchUserData();
+        }
+      }
+    });
+    return () => {
+      unsubSync();
+      appSub?.remove?.();
+    };
+  }, [fetchUserData]);
 
   useFocusEffect(
     useCallback(() => {
@@ -662,7 +880,7 @@ export default function HomeScreen({ navigation }) {
           <TouchableOpacity activeOpacity={0.85} 
             onPress={() =>
               isPremium
-                ? Linking.openURL('https://gymgo.milanwebportal.com/support.html')
+                ? safeOpenUrl('https://gymgo.milanwebportal.com/support.html')
                 : navigation.navigate('Premium')
             }
             className={`p-2.5 rounded-xl border ${
@@ -691,10 +909,11 @@ export default function HomeScreen({ navigation }) {
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => {
+              onRefresh={async () => {
                 if (refreshing) return;
                 triggerRefreshHaptic();
                 setRefreshing(true);
+                await flushOfflineQueue().catch(() => {});
                 fetchUserData();
               }}
               tintColor="#FF5722"
@@ -1087,7 +1306,7 @@ export default function HomeScreen({ navigation }) {
               <TouchableOpacity activeOpacity={0.85}
                 className="w-64 h-64 rounded-[40px] bg-[#1A1C1E] p-7 justify-between border border-white/10 shadow-2xl shadow-black/15"
                 onPress={() =>
-                  Linking.openURL(
+                  safeOpenUrl(
                     `mailto:${COACH_EMAIL}?subject=GymGo%20Trainer%20Application`
                   )
                 }
@@ -1258,6 +1477,31 @@ export default function HomeScreen({ navigation }) {
 
       {/* SHARED SOUNDTRACK MODAL */}
       <SoundtrackModal visible={showMusicModal} onClose={() => setShowMusicModal(false)} />
+
+      {Boolean(toastMsg) && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            bottom: 24,
+            left: 20,
+            right: 20,
+            backgroundColor: '#18181B',
+            paddingHorizontal: 16,
+            paddingVertical: 12,
+            borderRadius: 16,
+            alignItems: 'center',
+            shadowColor: '#000',
+            shadowOpacity: 0.2,
+            shadowRadius: 10,
+            elevation: 6,
+          }}
+        >
+          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800', textAlign: 'center' }}>
+            {toastMsg}
+          </Text>
+        </View>
+      )}
     </SafeAreaView>
   );
 }

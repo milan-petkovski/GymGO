@@ -3,11 +3,11 @@ import { NavigationContainer, createNavigationContainerRef } from '@react-naviga
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, Platform, TouchableOpacity, ActivityIndicator, Image } from 'react-native';
+import { View, Text, TextInput, Platform, TouchableOpacity, ActivityIndicator, Image } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as NavigationBar from 'expo-navigation-bar';
 import { createStackNavigator, TransitionPresets } from '@react-navigation/stack';
-import { ShieldAlert, RefreshCw } from 'lucide-react-native';
+import { ShieldAlert, RefreshCw, WifiOff, LogOut } from 'lucide-react-native';
 import MainTabs from './navigation/MainTabs';
 import AuthScreen from './screens/AuthScreen';
 import AccountSetupScreen from './screens/AccountSetupScreen';
@@ -16,11 +16,25 @@ import TrainerDetailScreen from './screens/TrainerDetailScreen';
 import VideoPlayerScreen from './screens/VideoPlayerScreen';
 import CheckoutScreen from './screens/CheckoutScreen';
 import PremiumScreen from './screens/PremiumScreen';
+import OfflineBanner from './components/OfflineBanner';
 
 import { supabase } from './supabaseClient';
 import { initBilling, resetBillingSession } from './services/billingService';
 import { registerSmartNotificationResponseListener } from './services/smartNotifications';
-import { secureGetItem, secureSetItem, scopeUserKey, STORAGE_KEYS } from './services/secureStorage';
+import {
+  secureGetItem,
+  secureSetItem,
+  scopeUserKey,
+  STORAGE_KEYS,
+  purgeAllUserLocalData,
+} from './services/secureStorage';
+import {
+  startNetworkMonitoring,
+  onNetworkReconnect,
+  checkConnectivityNow,
+  isNetworkError,
+} from './services/networkService';
+import { flushOfflineQueue, refreshPendingCount } from './services/offlineQueue';
 
 const Stack = createStackNavigator();
 const navigationRef = createNavigationContainerRef();
@@ -95,25 +109,33 @@ class ErrorBoundary extends Component {
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+// Prevent extreme OS font scaling (150%-200%) from clipping buttons and compact cards
+if (Text.defaultProps == null) Text.defaultProps = {};
+Text.defaultProps.maxFontSizeMultiplier = 1.25;
+if (TextInput.defaultProps == null) TextInput.defaultProps = {};
+TextInput.defaultProps.maxFontSizeMultiplier = 1.25;
+
 export default function App() {
   const [appIsReady, setAppIsReady] = useState(false);
   const pendingTabRef = useRef(null);
   // Single atomic auth state - prevents onboarding flash and auth lock deadlocks
+  // profileStatus: 'complete' | 'incomplete' | 'offline_unknown'
   const [authState, setAuthState] = useState({
     session: null,
     setupComplete: false,
+    profileStatus: 'incomplete',
     resolving: false,
   });
 
   const resolveProfile = useCallback(async (currentSession) => {
     const uid = currentSession?.user?.id;
-    if (!uid) return false;
+    if (!uid) return 'incomplete';
     const cacheKey = scopeUserKey(STORAGE_KEYS.SETUP_COMPLETE_PREFIX, uid);
 
     try {
       const cached = await secureGetItem(cacheKey);
       if (cached === '1') {
-        return true;
+        return 'complete';
       }
     } catch {
       // Non-fatal
@@ -126,16 +148,48 @@ export default function App() {
           .select('is_verified')
           .eq('id', uid)
           .maybeSingle(),
-        new Promise((resolve) => setTimeout(() => resolve({ data: null }), 6000)),
+        new Promise((resolve) =>
+          setTimeout(() => resolve({ data: null, error: { message: 'timeout', isNetworkError: true } }), 6000)
+        ),
       ]);
+
+      if (result?.error && isNetworkError(result.error)) {
+        return 'offline_unknown';
+      }
+
       const verified = Boolean(result?.data?.is_verified);
       if (verified) {
         secureSetItem(cacheKey, '1').catch(() => {});
+        return 'complete';
       }
-      return verified;
-    } catch {
-      return false;
+      return 'incomplete';
+    } catch (err) {
+      if (isNetworkError(err)) {
+        return 'offline_unknown';
+      }
+      return 'incomplete';
     }
+  }, []);
+
+  useEffect(() => {
+    const stopNetwork = startNetworkMonitoring({
+      onAppActive: () => {
+        supabase.auth.startAutoRefresh();
+      },
+      onAppBackground: () => {
+        supabase.auth.stopAutoRefresh();
+      },
+    });
+    supabase.auth.startAutoRefresh();
+
+    const unsubReconnect = onNetworkReconnect(() => {
+      flushOfflineQueue().catch(() => {});
+    });
+
+    return () => {
+      unsubReconnect();
+      stopNetwork();
+    };
   }, []);
 
   useEffect(() => {
@@ -158,12 +212,18 @@ export default function App() {
           return {
             session: newSession,
             setupComplete: sameUser ? prev.setupComplete : false,
+            profileStatus: sameUser ? prev.profileStatus : 'incomplete',
             resolving: sameUser ? prev.resolving : true,
           };
         });
       } else if (event === 'SIGNED_OUT') {
         resetBillingSession().catch(() => {});
-        setAuthState({ session: null, setupComplete: false, resolving: false });
+        setAuthState({
+          session: null,
+          setupComplete: false,
+          profileStatus: 'incomplete',
+          resolving: false,
+        });
       }
     });
 
@@ -176,22 +236,36 @@ export default function App() {
         const sessionResult = await supabase.auth.getSession();
         const currentSession = sessionResult?.data?.session || null;
 
-        let setupComplete = false;
+        let profileStatus = 'incomplete';
         if (currentSession?.user?.id) {
           initBilling(currentSession.user.id).catch(() => {});
-          setupComplete = await resolveProfile(currentSession);
+          refreshPendingCount(currentSession.user.id).catch(() => {});
+          profileStatus = await resolveProfile(currentSession);
+          if (profileStatus === 'complete') {
+            flushOfflineQueue(currentSession.user.id).catch(() => {});
+          }
         }
 
         if (mounted) {
           setAuthState((prev) => {
             if (currentSession?.user?.id) {
-              return { session: currentSession, setupComplete, resolving: false };
+              return {
+                session: currentSession,
+                setupComplete: profileStatus === 'complete',
+                profileStatus,
+                resolving: false,
+              };
             }
             // Never clobber an active session that arrived via onAuthStateChange
             if (prev.session?.user?.id) {
               return prev;
             }
-            return { session: null, setupComplete: false, resolving: false };
+            return {
+              session: null,
+              setupComplete: false,
+              profileStatus: 'incomplete',
+              resolving: false,
+            };
           });
         }
       } catch (e) {
@@ -218,14 +292,20 @@ export default function App() {
     let active = true;
     if (!authState.session?.user?.id || !authState.resolving) return undefined;
 
-    initBilling(authState.session.user.id).catch(() => {});
-    resolveProfile(authState.session).then((setupComplete) => {
+    const uid = authState.session.user.id;
+    initBilling(uid).catch(() => {});
+    refreshPendingCount(uid).catch(() => {});
+    resolveProfile(authState.session).then((profileStatus) => {
       if (active) {
         setAuthState((prev) => ({
           ...prev,
-          setupComplete,
+          setupComplete: profileStatus === 'complete',
+          profileStatus,
           resolving: false,
         }));
+        if (profileStatus === 'complete') {
+          flushOfflineQueue(uid).catch(() => {});
+        }
       }
     });
 
@@ -233,6 +313,38 @@ export default function App() {
       active = false;
     };
   }, [authState.session?.user?.id, authState.resolving, resolveProfile]);
+
+  const handleRetryProfileResolution = useCallback(async () => {
+    if (!authState.session?.user?.id) return;
+    setAuthState((prev) => ({ ...prev, resolving: true }));
+    await checkConnectivityNow(4000);
+    const profileStatus = await resolveProfile(authState.session);
+    setAuthState((prev) => ({
+      ...prev,
+      setupComplete: profileStatus === 'complete',
+      profileStatus,
+      resolving: false,
+    }));
+  }, [authState.session, resolveProfile]);
+
+  const handleOfflineSignOut = useCallback(async () => {
+    const uid = authState.session?.user?.id || null;
+    await Promise.allSettled([
+      resetBillingSession(),
+      purgeAllUserLocalData(uid),
+    ]);
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch {
+      // Force local reset if signOut throws
+      setAuthState({
+        session: null,
+        setupComplete: false,
+        profileStatus: 'incomplete',
+        resolving: false,
+      });
+    }
+  }, [authState.session?.user?.id]);
 
   useEffect(() => {
     if (appIsReady) {
@@ -275,7 +387,7 @@ export default function App() {
     }
   }, [appIsReady]);
 
-  const { session, setupComplete, resolving } = authState;
+  const { session, setupComplete, profileStatus, resolving } = authState;
 
   if (!appIsReady) return null;
 
@@ -284,6 +396,7 @@ export default function App() {
       <GestureHandlerRootView style={{ flex: 1 }} onLayout={onLayoutRootView}>
         <SafeAreaProvider>
           <StatusBar style="dark" backgroundColor="#FFFFFF" translucent />
+          <OfflineBanner />
           <NavigationContainer
             ref={navigationRef}
             onReady={() => {
@@ -322,11 +435,111 @@ export default function App() {
                   Loading Profile
                 </Text>
               </View>
+            ) : profileStatus === 'offline_unknown' ? (
+              <View
+                style={{
+                  flex: 1,
+                  backgroundColor: '#FFFFFF',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  padding: 32,
+                }}
+              >
+                <View
+                  style={{
+                    backgroundColor: '#FFF7ED',
+                    padding: 20,
+                    borderRadius: 28,
+                    marginBottom: 20,
+                  }}
+                >
+                  <WifiOff color="#FF5722" size={44} />
+                </View>
+                <Text
+                  style={{
+                    color: '#111827',
+                    fontSize: 22,
+                    fontWeight: '900',
+                    textAlign: 'center',
+                  }}
+                >
+                  No Internet Connection
+                </Text>
+                <Text
+                  style={{
+                    color: '#64748B',
+                    textAlign: 'center',
+                    marginTop: 10,
+                    fontSize: 14,
+                    lineHeight: 21,
+                  }}
+                >
+                  We need a quick connection on first launch to load your profile. Once loaded, GymGO works offline.
+                </Text>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={handleRetryProfileResolution}
+                  style={{
+                    backgroundColor: '#FF5722',
+                    paddingVertical: 15,
+                    paddingHorizontal: 32,
+                    borderRadius: 20,
+                    marginTop: 28,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                  }}
+                >
+                  <RefreshCw color="#FFFFFF" size={16} />
+                  <Text
+                    style={{
+                      color: '#FFFFFF',
+                      fontWeight: '900',
+                      marginLeft: 8,
+                      letterSpacing: 0.8,
+                      textTransform: 'uppercase',
+                      fontSize: 12,
+                    }}
+                  >
+                    Retry Connection
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={handleOfflineSignOut}
+                  style={{
+                    marginTop: 16,
+                    paddingVertical: 10,
+                    paddingHorizontal: 20,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                  }}
+                >
+                  <LogOut color="#94A3B8" size={15} />
+                  <Text
+                    style={{
+                      color: '#94A3B8',
+                      fontWeight: '700',
+                      marginLeft: 6,
+                      fontSize: 13,
+                    }}
+                  >
+                    Sign Out
+                  </Text>
+                </TouchableOpacity>
+              </View>
             ) : !setupComplete ? (
               <AccountSetupScreen
-                onComplete={() =>
-                  setAuthState((prev) => ({ ...prev, setupComplete: true }))
-                }
+                onComplete={() => {
+                  const uid = authState.session?.user?.id;
+                  if (uid) {
+                    secureSetItem(scopeUserKey(STORAGE_KEYS.SETUP_COMPLETE_PREFIX, uid), '1').catch(() => {});
+                  }
+                  setAuthState((prev) => ({
+                    ...prev,
+                    setupComplete: true,
+                    profileStatus: 'complete',
+                  }));
+                }}
               />
             ) : (
               <Stack.Navigator

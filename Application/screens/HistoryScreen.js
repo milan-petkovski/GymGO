@@ -1,4 +1,4 @@
-import React, { useState, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -39,6 +39,23 @@ import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
+import { safeOpenUrl } from '../utils/linking';
+import {
+  readOfflineCache,
+  writeOfflineCache,
+  writeEntitlementCache,
+} from '../services/offlineCache';
+import {
+  enqueueOfflineAction,
+  getPendingOverlay,
+  flushOfflineQueue,
+  isOfflineId,
+} from '../services/offlineQueue';
+import {
+  isNetworkError,
+  onOfflineSyncComplete,
+  useNetworkStore,
+} from '../services/networkService';
 
 const SUPPORT_URL = 'https://gymgo.milanwebportal.com/support.html';
 
@@ -82,13 +99,98 @@ export default function HistoryScreen({ navigation }) {
   const lastFetchAtRef = useRef(0);
   const pageSize = 15;
 
+  const computeSummaryFromHeatmap = (items) => {
+    const now = new Date();
+    const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const weekStartMs = subDays(now, 7).getTime();
+    const monthStartMs = subDays(now, 30).getTime();
+
+    let todayCount = 0;
+    let weekCount = 0;
+    let monthCount = 0;
+    let olderThanSevenDays = false;
+
+    for (let i = 0; i < (items || []).length; i += 1) {
+      const ts = new Date(items[i].started_at).getTime();
+      if (!Number.isFinite(ts)) continue;
+      if (ts >= todayStartMs) todayCount += 1;
+      if (ts >= weekStartMs) weekCount += 1;
+      else olderThanSevenDays = true;
+      if (ts >= monthStartMs) monthCount += 1;
+    }
+
+    return {
+      stats: { today: todayCount, week: weekCount, month: monthCount },
+      olderThanSevenDays,
+    };
+  };
+
   const fetchProfileAndHistory = async (pageToFetch = 0, isRefresh = false, dayFilter = selectedDay) => {
     try {
-      if (pageToFetch === 0 && !hasLoadedOnceRef.current) setLoading(true);
-
       const user = await getAuthenticatedUser();
       if (!user) {
         setLoading(false);
+        return;
+      }
+
+      const overlayBefore = await getPendingOverlay(user.id);
+      const cachedHistory = pageToFetch === 0 ? await readOfflineCache(user.id, 'history') : null;
+
+      const applyCachedSnapshot = (cached, overlay) => {
+        if (!cached) return false;
+        const baseList = (cached.history || []).filter((s) => !overlay.deletedSessionIds.has(s.id));
+        const pendingForFilter = dayFilter?.day
+          ? overlay.pendingWorkouts.filter(
+              (w) => w.started_at && isSameDay(new Date(w.started_at), dayFilter.day)
+            )
+          : overlay.pendingWorkouts;
+        const baseForFilter = dayFilter?.day
+          ? baseList.filter((w) => w.started_at && isSameDay(new Date(w.started_at), dayFilter.day))
+          : baseList;
+        const mergedList = [...pendingForFilter, ...baseForFilter];
+        const mergedHeatmap = [
+          ...overlay.pendingWorkouts.map((w) => ({ started_at: w.started_at })),
+          ...(cached.heatmapData || []),
+        ];
+        const summary = computeSummaryFromHeatmap(mergedHeatmap);
+
+        setIsPremium(Boolean(cached.isPremium));
+        setStats(summary.stats);
+        setHasHiddenSessions(summary.olderThanSevenDays);
+        setHeatmapData(mergedHeatmap);
+        setHistory(mergedList);
+        setTotalPages(1);
+        setPage(0);
+        return true;
+      };
+
+      if (pageToFetch === 0 && !hasLoadedOnceRef.current) {
+        const hydrated = applyCachedSnapshot(cachedHistory, overlayBefore);
+        if (hydrated) {
+          setLoading(false);
+          hasLoadedOnceRef.current = true;
+        } else {
+          setLoading(true);
+        }
+      }
+
+      if (!useNetworkStore.getState().isOnline) {
+        if (pageToFetch === 0) {
+          if (!applyCachedSnapshot(cachedHistory, overlayBefore)) {
+            const pendingList = dayFilter?.day
+              ? overlayBefore.pendingWorkouts.filter(
+                  (w) => w.started_at && isSameDay(new Date(w.started_at), dayFilter.day)
+                )
+              : overlayBefore.pendingWorkouts;
+            const pendingHeat = overlayBefore.pendingWorkouts.map((w) => ({
+              started_at: w.started_at,
+            }));
+            const summary = computeSummaryFromHeatmap(pendingHeat);
+            setStats(summary.stats);
+            setHeatmapData(pendingHeat);
+            setHistory(pendingList);
+          }
+        }
         return;
       }
 
@@ -98,9 +200,6 @@ export default function HistoryScreen({ navigation }) {
 
       if (pageToFetch === 0 || isRefresh) {
         const now = new Date();
-        const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        const weekStartMs = subDays(now, 7).getTime();
-        const monthStartMs = subDays(now, 30).getTime();
         const heatmapLimit = subYears(now, 1).toISOString();
 
         const [profileRes, heatmapRes] = await Promise.all([
@@ -112,6 +211,10 @@ export default function HistoryScreen({ navigation }) {
             .gte('started_at', heatmapLimit),
         ]);
 
+        if (profileRes.error && isNetworkError(profileRes.error)) {
+          throw profileRes.error;
+        }
+
         if (profileRes.data) {
           freshIsPremium = Boolean(
             profileRes.data.is_premium ||
@@ -121,26 +224,6 @@ export default function HistoryScreen({ navigation }) {
         }
 
         freshHeatmap = heatmapRes.data || [];
-        let todayCount = 0;
-        let weekCount = 0;
-        let monthCount = 0;
-        let olderThanSevenDays = false;
-
-        for (let i = 0; i < freshHeatmap.length; i += 1) {
-          const ts = new Date(freshHeatmap[i].started_at).getTime();
-          if (!Number.isFinite(ts)) continue;
-          if (ts >= todayStartMs) todayCount += 1;
-          if (ts >= weekStartMs) weekCount += 1;
-          else olderThanSevenDays = true;
-          if (ts >= monthStartMs) monthCount += 1;
-        }
-
-        freshStats = {
-          today: todayCount,
-          week: weekCount,
-          month: monthCount,
-        };
-        setHasHiddenSessions(olderThanSevenDays);
       }
 
       const sevenDaysAgo = subDays(new Date(), 7).toISOString();
@@ -188,19 +271,46 @@ export default function HistoryScreen({ navigation }) {
 
       if (historyError) throw historyError;
 
+      const overlay = await getPendingOverlay(user.id);
+      const serverPageItems = (data || []).filter((s) => !overlay.deletedSessionIds.has(s.id));
+
       if (pageToFetch === 0 || isRefresh) {
+        const pendingForFilter = dayFilter?.day
+          ? overlay.pendingWorkouts.filter(
+              (w) => w.started_at && isSameDay(new Date(w.started_at), dayFilter.day)
+            )
+          : overlay.pendingWorkouts;
+
+        const mergedHeatmap = [
+          ...overlay.pendingWorkouts.map((w) => ({ started_at: w.started_at })),
+          ...freshHeatmap,
+        ];
+        const summary = computeSummaryFromHeatmap(mergedHeatmap);
+        freshStats = summary.stats;
+
         setIsPremium(freshIsPremium);
         setStats(freshStats);
-        setHeatmapData(freshHeatmap);
+        setHasHiddenSessions(summary.olderThanSevenDays);
+        setHeatmapData(mergedHeatmap);
         setTotalPages(Math.ceil((count || 0) / pageSize));
-        setHistory(data || []);
+        setHistory([...pendingForFilter, ...serverPageItems]);
         setPage(0);
+
+        if (!dayFilter?.day) {
+          writeOfflineCache(user.id, 'history', {
+            isPremium: freshIsPremium,
+            heatmapData: freshHeatmap,
+            history: serverPageItems,
+          }).catch(() => {});
+          writeEntitlementCache(user.id, { isPremium: freshIsPremium }).catch(() => {});
+        }
+
         if (!hasLoadedOnceRef.current || isRefresh) {
           setHeaderRefreshKey((prev) => prev + 1);
           setListRefreshKey((prev) => prev + 1);
         }
       } else {
-        setHistory((prev) => [...prev, ...(data || [])]);
+        setHistory((prev) => [...prev, ...serverPageItems]);
         setPage(pageToFetch);
       }
     } catch (e) {
@@ -213,6 +323,12 @@ export default function HistoryScreen({ navigation }) {
       triggerTabLoadHaptic(isFocusedRef.current);
     }
   };
+
+  useEffect(() => {
+    return onOfflineSyncComplete(() => {
+      fetchProfileAndHistory(0, true, selectedDay);
+    });
+  }, [selectedDay]);
 
   useFocusEffect(
     useCallback(() => {
@@ -233,6 +349,7 @@ export default function HistoryScreen({ navigation }) {
     triggerRefreshHaptic();
     setRefreshing(true);
     setPage(0);
+    await flushOfflineQueue().catch(() => {});
     await fetchProfileAndHistory(0, true, selectedDay);
   };
 
@@ -251,18 +368,33 @@ export default function HistoryScreen({ navigation }) {
   const handleDeleteSession = async () => {
     if (!selectedSession || deleting) return;
     setDeleting(true);
+    const targetId = selectedSession.id;
+    const sessExIds = (selectedSession.workout_session_exercises || []).map((se) => se.id);
+
     try {
       const user = await getAuthenticatedUser();
       if (!user) throw new Error('Authentication required');
-      const sessExIds = (selectedSession.workout_session_exercises || []).map((se) => se.id);
+
+      if (!useNetworkStore.getState().isOnline || isOfflineId(targetId)) {
+        await enqueueOfflineAction(user.id, 'DELETE_SESSION', {
+          id: targetId,
+          sessionExerciseIds: sessExIds,
+        });
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setHistory((prev) => prev.filter((s) => s.id !== targetId));
+        setConfirmDelete(false);
+        setSelectedSession(null);
+        return;
+      }
+
       if (sessExIds.length > 0) {
         await supabase.from('exercise_sets').delete().in('session_exercise_id', sessExIds);
-        await supabase.from('workout_session_exercises').delete().eq('session_id', selectedSession.id);
+        await supabase.from('workout_session_exercises').delete().eq('session_id', targetId);
       }
       const { error } = await supabase
         .from('workout_sessions')
         .delete()
-        .eq('id', selectedSession.id)
+        .eq('id', targetId)
         .eq('user_id', user.id);
       if (error) throw error;
 
@@ -271,6 +403,18 @@ export default function HistoryScreen({ navigation }) {
       setSelectedSession(null);
       await fetchProfileAndHistory(0, true, selectedDay);
     } catch (err) {
+      const user = await getAuthenticatedUser();
+      if (user && isNetworkError(err)) {
+        await enqueueOfflineAction(user.id, 'DELETE_SESSION', {
+          id: targetId,
+          sessionExerciseIds: sessExIds,
+        });
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setHistory((prev) => prev.filter((s) => s.id !== targetId));
+        setConfirmDelete(false);
+        setSelectedSession(null);
+        return;
+      }
       if (__DEV__) console.error('Delete session error:', err);
     } finally {
       setDeleting(false);
@@ -406,6 +550,13 @@ export default function HistoryScreen({ navigation }) {
                 {format(new Date(session.started_at), 'MMM d, yyyy')} at{' '}
                 {format(new Date(session.started_at), 'HH:mm')}
               </Text>
+              {session.isPendingSync ? (
+                <View className="self-start bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md mt-1">
+                  <Text className="text-amber-700 font-black text-[9px] uppercase tracking-wider">
+                    Saved Offline • Pending Sync
+                  </Text>
+                </View>
+              ) : null}
             </View>
             <View className="items-end shrink-0">
               <Text className="text-[#FF5722] font-black text-base">
@@ -500,7 +651,7 @@ export default function HistoryScreen({ navigation }) {
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.85}
             onPress={() =>
-              isPremium ? Linking.openURL(SUPPORT_URL) : navigation.navigate('Premium')
+              isPremium ? safeOpenUrl(SUPPORT_URL) : navigation.navigate('Premium')
             }
             className={`p-2.5 rounded-xl border ${
               isPremium ? 'bg-blue-50 border-blue-100' : 'bg-orange-50 border-orange-100'

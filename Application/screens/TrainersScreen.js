@@ -36,6 +36,9 @@ import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
+import { readOfflineCache, writeOfflineCache } from '../services/offlineCache';
+import { useNetworkStore } from '../services/networkService';
+import { safeOpenUrl } from '../utils/linking';
 
 const SUPPORT_URL = 'https://gymgo.milanwebportal.com/support.html';
 const COACH_EMAIL = 'contact@milanwebportal.com';
@@ -125,12 +128,38 @@ export default function TrainersScreen({ navigation }) {
     }
   }, [showFilterModal, filterRendered, filterProgress, filterDragY]);
 
+  const hydrateTrainersFromCache = (cached) => {
+    if (!cached || !Array.isArray(cached.trainers)) return false;
+    setIsPremium(Boolean(cached.isPremium));
+    setTrainers(
+      cached.trainers.map((t) => ({
+        ...t,
+        image: t.imageUrl ? { uri: t.imageUrl } : GYMGO_TEAM_IMG,
+      }))
+    );
+    return true;
+  };
+
   const fetchTrainers = async () => {
     try {
-      if (!hasLoadedOnceRef.current) {
-        setLoading(true);
-      }
       const user = await getAuthenticatedUser();
+      const cached = user ? await readOfflineCache(user.id, 'trainers') : null;
+
+      if (!hasLoadedOnceRef.current) {
+        if (hydrateTrainersFromCache(cached)) {
+          setLoading(false);
+          hasLoadedOnceRef.current = true;
+        } else {
+          setLoading(true);
+        }
+      }
+
+      if (!useNetworkStore.getState().isOnline) {
+        if (cached) {
+          hydrateTrainersFromCache(cached);
+        }
+        return;
+      }
 
       const [profileRes, trainersRes, programsRes] = await Promise.all([
         user
@@ -143,15 +172,19 @@ export default function TrainersScreen({ navigation }) {
         supabase.from('training_programs').select('id, trainer_id').eq('is_active', true),
       ]);
 
+      if (trainersRes.error && !trainersRes.data) {
+        if (cached) hydrateTrainersFromCache(cached);
+        return;
+      }
+
       const profileData = profileRes?.data;
+      const premiumStatus = Boolean(
+        profileData?.is_premium ||
+          profileData?.role === 'trainer' ||
+          profileData?.role === 'admin'
+      );
       if (profileData) {
-        setIsPremium(
-          Boolean(
-            profileData.is_premium ||
-              profileData.role === 'trainer' ||
-              profileData.role === 'admin'
-          )
-        );
+        setIsPremium(premiumStatus);
       }
 
       const rawTrainersData = trainersRes.data || [];
@@ -182,6 +215,7 @@ export default function TrainersScreen({ navigation }) {
           specializations: Array.isArray(t.specializations) ? t.specializations : [],
           rating: Number(t.rating_avg || 5.0).toFixed(1),
           reviews: Number(t.total_reviews) || 0,
+          imageUrl: t.profiles?.avatar_url || null,
           image: t.profiles?.avatar_url ? { uri: t.profiles.avatar_url } : GYMGO_TEAM_IMG,
           bio: t.biography || 'Certified GymGo performance coach.',
           currency: t.currency || 'USD',
@@ -191,7 +225,7 @@ export default function TrainersScreen({ navigation }) {
         };
       });
 
-      setTrainers([
+      const finalList = [
         {
           id: 'gymgo-team',
           isGymGoTeam: true,
@@ -200,6 +234,7 @@ export default function TrainersScreen({ navigation }) {
           specializations: ['Strength', 'Hypertrophy', 'Athletic Conditioning'],
           rating: '5.0',
           reviews: trainersData.reduce((sum, t) => sum + (Number(t.total_reviews) || 0), 0),
+          imageUrl: null,
           image: GYMGO_TEAM_IMG,
           bio: 'Official GymGo Pro Team curriculum featuring structured strength, hypertrophy, and athletic performance video courses.',
           currency: 'USD',
@@ -208,7 +243,16 @@ export default function TrainersScreen({ navigation }) {
           is_verified: true,
         },
         ...mappedTrainers,
-      ]);
+      ];
+
+      setTrainers(finalList);
+
+      if (user) {
+        writeOfflineCache(user.id, 'trainers', {
+          isPremium: premiumStatus,
+          trainers: finalList.map(({ image, ...rest }) => rest),
+        }).catch(() => {});
+      }
     } catch (e) {
       if (__DEV__) console.error('Error loading trainers:', e);
     } finally {
@@ -290,7 +334,7 @@ export default function TrainersScreen({ navigation }) {
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.85} 
             onPress={() =>
-              isPremium ? Linking.openURL(SUPPORT_URL) : navigation.navigate('Premium')
+              isPremium ? safeOpenUrl(SUPPORT_URL) : navigation.navigate('Premium')
             }
             className={`p-2.5 rounded-xl border ${
               isPremium ? 'bg-blue-50 border-blue-100' : 'bg-orange-50 border-orange-100'
@@ -438,7 +482,7 @@ export default function TrainersScreen({ navigation }) {
               <TouchableOpacity activeOpacity={0.85}
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  Linking.openURL(
+                  safeOpenUrl(
                     `mailto:${COACH_EMAIL}?subject=GymGo%20Trainer%20Application`
                   );
                 }}

@@ -1,6 +1,6 @@
 {
   "name": "gymgoapp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "main": "index.js",
   "scripts": {
     "start": "expo start",
@@ -12,7 +12,7 @@
     "build:all": "eas build --platform all",
     "configure": "eas build:configure",
     "typecheck": "tsc --noEmit",
-    "test": "node --no-warnings --test __tests__/smartCore.test.mjs"
+    "test": "node --no-warnings --test __tests__/smartCore.test.mjs __tests__/offlineCore.test.mjs"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "^2.2.0",

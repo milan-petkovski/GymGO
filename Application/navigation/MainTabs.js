@@ -36,6 +36,7 @@ export default function MainTabs() {
         lazy: true,
         freezeOnBlur: true,
         tabBarHideOnKeyboard: true,
+        tabBarAllowFontScaling: false,
         tabBarActiveTintColor: '#FF5722',
         tabBarInactiveTintColor: '#94A3B8',
         tabBarShowLabel: true,
