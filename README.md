@@ -3,7 +3,7 @@
     <img src="https://milanwebportal.com/images/Projects/showcase/sgymgo.png" alt="GymGo Hero Banner" width="700" />
   </a>
   <h1>GymGo - Precision Fitness &amp; Overload Ecosystem</h1>
-  <p><b>A high-performance fitness platform built around the Smart Algorithmic Overload Engine, 255+ food macro nutrition tracking, and real-time cloud analytics.</b></p>
+  <p><b>A high-performance fitness platform built around the Smart Algorithmic Overload Engine, 566+ food macro nutrition tracking, and real-time cloud analytics.</b></p>
 
   <h2>
     <a href="https://gymgo.milanwebportal.com">EXPLORE GYMGO WEBSITE</a>
@@ -73,7 +73,7 @@
 ## Key Features
 
 - **Smart Algorithmic Overload Engine**: Deterministic double-progression weight and rep targets, hybrid 1RM strength estimation, PR detection, automated smart rest timers with lock-screen notifications, auto-save workout crash recovery, and reusable custom workout routines.
-- **255+ Food Macro Database &amp; Adaptive TDEE**: Fast meal logging across 255+ verified foods with adaptive TDEE calorie budgeting and protein, carb, and fat tracking.
+- **566+ Food Macro Database &amp; Adaptive TDEE**: Fast meal logging across 566+ verified foods with adaptive TDEE calorie budgeting and protein, carb, and fat tracking.
 - **Muscle Recovery &amp; Performance Analytics**: Weekly volume distribution, muscle fatigue readiness indicators, body measurement tracking, and historical progression charts.
 - **Native HD Exercise Playback**: Smooth hardware-accelerated demonstration playback powered by `expo-video`.
 - **Offline-First Resilience &amp; Sync Queue**: Full workout logging, macro tracking, and routine execution without an active internet connection, with resilient local persistence and automatic cloud reconciliation once connectivity returns.

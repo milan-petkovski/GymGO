@@ -29,7 +29,7 @@
 ## Key Features (v1.0 Architecture)
 
 - **Smart Algorithmic Overload Engine**: Deterministic double-progression weight and rep targets, hybrid 1RM tracking, personal record detection, auto-save workout draft recovery, custom routine templates, and automated smart rest timers with background notifications.
-- **255+ Food Macro Database &amp; Adaptive TDEE**: Log meals quickly across 255+ curated foods with dynamic calorie and macro targets tailored to cut, maintenance, or bulk goals.
+- **566+ Food Macro Database &amp; Adaptive TDEE**: Log meals quickly across 566+ curated foods with dynamic calorie and macro targets tailored to cut, maintenance, or bulk goals.
 - **Muscle Recovery &amp; Volume Analytics**: Visual progression charts, muscle group volume breakdown, readiness scoring, and body measurement history.
 - **Native HD Exercise Demos (`expo-video`)**: Hardware-accelerated video playback for exercise form demonstrations and structured routines.
 - **Supabase Auth, Cloud Sync &amp; Instant Account Deletion**: Real-time PostgreSQL synchronization protected by Row Level Security (RLS), plus one-step permanent account and data deletion (`Profile > Account Settings > Delete Account`).
