@@ -76,6 +76,7 @@ import {
   createOfflineId,
 } from '../services/offlineQueue';
 import { isNetworkError, useNetworkStore } from '../services/networkService';
+import { trackAppEvent } from '../services/analyticsService';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -475,6 +476,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   );
 
   useEffect(() => {
+    trackAppEvent('workout_started', { mode, is_resume: Boolean(resumeDraft) }).catch(() => {});
     fetchData();
   }, []);
 
@@ -1554,6 +1556,13 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       await enqueueOfflineAction(userId, 'SAVE_WORKOUT', workoutQueuePayload, {
         partialState: partialSessionId ? { createdSessionId: partialSessionId } : null,
       });
+      trackAppEvent('workout_completed', {
+        mode,
+        exercise_count: sessionExercises.length,
+        duration_minutes: durationMinutes,
+        calories_burned: cleanCalories,
+        saved_offline: true,
+      }).catch(() => {});
       await clearActiveWorkoutDraft();
       setRestTimer((prev) => ({ ...prev, visible: false }));
       allowExitRef.current = true;
@@ -1666,6 +1675,13 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
 
       setRestTimer((prev) => ({ ...prev, visible: false }));
       allowExitRef.current = true;
+      trackAppEvent('workout_completed', {
+        mode,
+        exercise_count: sessionExercises.length,
+        duration_minutes: durationMinutes,
+        calories_burned: cleanCalories,
+        saved_offline: false,
+      }).catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       navigation.reset({
         index: 0,

@@ -297,7 +297,11 @@ export default function TrainerDetailScreen({ navigation, route }) {
       await fetchTrainerContent();
       showStatus('success', 'Review Saved', 'Thank you for rating your training experience!');
     } catch (error) {
-      showStatus('error', 'Could Not Save Review', error.message || 'Please try again.');
+      if (isNetworkError(error)) {
+        showStatus('error', 'Offline Mode', 'An internet connection is required to post a review.');
+      } else {
+        showStatus('error', 'Could Not Save Review', error.message || 'Please try again.');
+      }
     } finally {
       setIsSubmitting(false);
     }

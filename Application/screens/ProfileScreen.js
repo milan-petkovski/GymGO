@@ -21,6 +21,8 @@ import {
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTopInset } from '../components/OfflineBanner';
+import MainHeader from '../components/MainHeader';
 import { useFocusEffect } from '@react-navigation/native';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
 import { safeOpenUrl } from '../utils/linking';
@@ -102,6 +104,7 @@ import {
   isNetworkError,
   onOfflineSyncComplete,
   useNetworkStore,
+  checkConnectivityNow,
 } from '../services/networkService';
 
 const REMINDER_SLOTS = [
@@ -210,6 +213,7 @@ function getRecoveryMeta(pct) {
 export default function ProfileScreen({ navigation }) {
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const topInset = useTopInset();
   const scrollRef = useRef(null);
   const hasLoadedOnce = useRef(false);
   const isFocusedRef = useRef(false);
@@ -222,10 +226,6 @@ export default function ProfileScreen({ navigation }) {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarLoadFailed, setAvatarLoadFailed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-
-  useEffect(() => {
-    setAvatarLoadFailed(false);
-  }, [profile?.avatar_url, editData.avatar_url]);
 
   const [showMusicModal, setShowMusicModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
@@ -279,6 +279,10 @@ export default function ProfileScreen({ navigation }) {
     weight_kg: '',
     avatar_url: '',
   });
+
+  useEffect(() => {
+    setAvatarLoadFailed(false);
+  }, [profile?.avatar_url, editData.avatar_url]);
 
   const showToast = useCallback((message, type = 'success') => {
     setToast({ visible: true, message, type });
@@ -1151,9 +1155,22 @@ export default function ProfileScreen({ navigation }) {
   };
 
   const handleSignOut = async () => {
+    setShowSignOutModal(false);
+
+    if (!useNetworkStore.getState().isOnline) {
+      const online = await checkConnectivityNow(3000);
+      if (!online) {
+        showToast('You are offline. Connect to the internet to sign out.', 'error');
+        return;
+      }
+    }
+
     const user = await getAuthenticatedUser();
     const uid = user?.id || profile?.id || null;
-    setShowSignOutModal(false);
+
+    if (useNetworkStore.getState().pendingCount > 0) {
+      await flushOfflineQueue(uid).catch(() => {});
+    }
 
     await Promise.allSettled([
       cancelAllSmartNotifications(uid),
@@ -1162,9 +1179,7 @@ export default function ProfileScreen({ navigation }) {
     ]);
     useOnboardingStore.getState().reset();
     try {
-      const { error } = await supabase.auth.signOut({
-        scope: useNetworkStore.getState().isOnline ? 'global' : 'local',
-      });
+      const { error } = await supabase.auth.signOut({ scope: 'global' });
       if (error) {
         await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
       }
@@ -1256,7 +1271,12 @@ export default function ProfileScreen({ navigation }) {
       setDeleteConfirmText('');
       await supabase.auth.signOut();
     } catch (error) {
-      showToast(error.message || 'Failed to delete account', 'error');
+      showToast(
+        isNetworkError(error)
+          ? 'You are offline. Connect to the internet to delete your account.'
+          : error.message || 'Failed to delete account',
+        'error'
+      );
     } finally {
       setDeletingAccount(false);
     }
@@ -1359,31 +1379,16 @@ export default function ProfileScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-white" edges={['top']}>
+    <View className="flex-1 bg-[#FBFBFB]" style={{ paddingTop: topInset }}>
       {/* HEADER */}
-      <View className="px-6 py-4 flex-row items-center justify-between z-[100] bg-white">
-        <Image
-          source={require('../assets/4.png')}
-          style={{ width: 130, height: 35, resizeMode: 'contain' }}
-        />
-        <View className="flex-row items-center">
-          <TouchableOpacity activeOpacity={0.85}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              setShowMusicModal(true);
-            }}
-            className="p-2.5 rounded-xl border bg-gray-50 border-gray-100 mr-2"
-          >
-            <Music color="#111" size={20} />
-          </TouchableOpacity>
-          <TouchableOpacity activeOpacity={0.85} 
-            onPress={() => setShowSignOutModal(true)}
-            className="p-2.5 rounded-xl bg-red-50 border border-red-100"
-          >
-            <LogOut color="#EF4444" size={20} />
-          </TouchableOpacity>
-        </View>
-      </View>
+      <MainHeader
+        onPressMusic={() => setShowMusicModal(true)}
+        onPressAddWorkout={() =>
+          navigation.navigate('WorkoutPlayer', { mode: 'standard', workoutName: 'New Workout' })
+        }
+        rightAction="logout"
+        onPressLogout={() => setShowSignOutModal(true)}
+      />
 
       {toast.visible && (
         <Animated.View
@@ -3062,6 +3067,6 @@ export default function ProfileScreen({ navigation }) {
 
       {/* SHARED SOUNDTRACK MODAL */}
       <SoundtrackModal visible={showMusicModal} onClose={() => setShowMusicModal(false)} />
-    </SafeAreaView>
+    </View>
   );
 }

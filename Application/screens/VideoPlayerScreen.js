@@ -30,6 +30,7 @@ import {
   useNetworkStore,
   checkConnectivityNow,
 } from '../services/networkService';
+import { trackAppEvent } from '../services/analyticsService';
 
 function getDirectLink(url) {
   if (!url) return null;
@@ -69,6 +70,10 @@ export default function VideoPlayerScreen({ navigation, route }) {
   const successScale = useRef(new Animated.Value(0.85)).current;
 
   useEffect(() => {
+    trackAppEvent('video_course_opened', {
+      program_id: program?.id || 'unknown',
+      is_premium: Boolean(program?.is_premium),
+    }).catch(() => {});
     fetchPlaylist();
 
     const enableProtection = async () => {

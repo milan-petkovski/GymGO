@@ -35,16 +35,21 @@ import {
   isNetworkError,
 } from './services/networkService';
 import { flushOfflineQueue, refreshPendingCount } from './services/offlineQueue';
+import { initAnalytics, trackScreenView, trackAppException } from './services/analyticsService';
 
 const Stack = createStackNavigator();
 const navigationRef = createNavigationContainerRef();
 
 class ErrorBoundary extends Component {
-  state = { hasError: false };
-  static getDerivedStateFromError() {
-    return { hasError: true };
+  state = { hasError: false, errorMessage: '' };
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: error ? `${error.name || 'Error'}: ${error.message || String(error)}` : '',
+    };
   }
   componentDidCatch(error, info) {
+    trackAppException(error, true);
     if (__DEV__) console.error('Global Error:', error, info);
   }
   render() {
@@ -83,6 +88,19 @@ class ErrorBoundary extends Component {
           >
             An unexpected runtime issue occurred. Your training data in the cloud remains safe.
           </Text>
+          {__DEV__ && Boolean(this.state.errorMessage) && (
+            <Text
+              style={{
+                color: '#F87171',
+                textAlign: 'center',
+                marginTop: 12,
+                fontSize: 12,
+                fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+              }}
+            >
+              {this.state.errorMessage}
+            </Text>
+          )}
           <TouchableOpacity activeOpacity={0.85}
             onPress={() => this.setState({ hasError: false })}
             style={{
@@ -118,6 +136,7 @@ TextInput.defaultProps.maxFontSizeMultiplier = 1.25;
 export default function App() {
   const [appIsReady, setAppIsReady] = useState(false);
   const pendingTabRef = useRef(null);
+  const lastTrackedRouteRef = useRef(null);
   // Single atomic auth state - prevents onboarding flash and auth lock deadlocks
   // profileStatus: 'complete' | 'incomplete' | 'offline_unknown'
   const [authState, setAuthState] = useState({
@@ -185,8 +204,10 @@ export default function App() {
     const unsubReconnect = onNetworkReconnect(() => {
       flushOfflineQueue().catch(() => {});
     });
+    const stopAnalytics = initAnalytics();
 
     return () => {
+      stopAnalytics();
       unsubReconnect();
       stopNetwork();
     };
@@ -234,7 +255,15 @@ export default function App() {
         }
 
         const sessionResult = await supabase.auth.getSession();
-        const currentSession = sessionResult?.data?.session || null;
+        let currentSession = sessionResult?.data?.session || null;
+
+        if (sessionResult?.error) {
+          const errMsg = String(sessionResult.error.message || '').toLowerCase();
+          if (errMsg.includes('refresh token') || errMsg.includes('invalid_grant') || errMsg.includes('jwt')) {
+            await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+            currentSession = null;
+          }
+        }
 
         let profileStatus = 'incomplete';
         if (currentSession?.user?.id) {
@@ -395,13 +424,25 @@ export default function App() {
     <ErrorBoundary>
       <GestureHandlerRootView style={{ flex: 1 }} onLayout={onLayoutRootView}>
         <SafeAreaProvider>
-          <StatusBar style="dark" backgroundColor="#FFFFFF" translucent />
+          <StatusBar style="dark" backgroundColor="transparent" translucent />
           <OfflineBanner />
           <NavigationContainer
             ref={navigationRef}
             onReady={() => {
+              const currentRoute = navigationRef.getCurrentRoute()?.name;
+              if (currentRoute && currentRoute !== lastTrackedRouteRef.current) {
+                lastTrackedRouteRef.current = currentRoute;
+                trackScreenView(currentRoute);
+              }
               if (pendingTabRef.current && authState.session && authState.setupComplete) {
                 navigateToSmartTab(pendingTabRef.current);
+              }
+            }}
+            onStateChange={() => {
+              const currentRoute = navigationRef.getCurrentRoute()?.name;
+              if (currentRoute && currentRoute !== lastTrackedRouteRef.current) {
+                lastTrackedRouteRef.current = currentRoute;
+                trackScreenView(currentRoute);
               }
             }}
           >

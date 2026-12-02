@@ -25,15 +25,19 @@ import {
   EyeOff,
   Check,
 } from 'lucide-react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { supabase } from '../supabaseClient';
 import { useOnboardingStore } from '../store/useOnboardingStore';
 import { isNetworkError, useNetworkStore, checkConnectivityNow } from '../services/networkService';
 import { safeOpenUrl } from '../utils/linking';
+import { trackAppEvent } from '../services/analyticsService';
 
 const PRIVACY_URL = 'https://gymgo.milanwebportal.com/privacy.html';
 const TERMS_URL = 'https://gymgo.milanwebportal.com/terms.html';
 const AUTH_REDIRECT_URL = 'https://gymgo.milanwebportal.com';
+const PENDING_VERIFY_KEY = '@gymgo_pending_signup_verify_v1';
+const PENDING_VERIFY_MAX_AGE_MS = 60 * 60 * 1000;
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOGIN_COOLDOWN_MS = 60 * 1000;
 
@@ -62,6 +66,63 @@ export default function AuthScreen() {
 
   const [alert, setAlert] = useState({ visible: false, message: '', type: 'error' });
   const alertAnim = useRef(new Animated.Value(-150)).current;
+
+  const savePendingVerification = async (targetEmail, fName = '', lName = '') => {
+    try {
+      await AsyncStorage.setItem(
+        PENDING_VERIFY_KEY,
+        JSON.stringify({
+          email: String(targetEmail || '').trim().toLowerCase(),
+          firstName: String(fName || '').trim(),
+          lastName: String(lName || '').trim(),
+          createdAt: Date.now(),
+        })
+      );
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const clearPendingVerification = async () => {
+    try {
+      await AsyncStorage.removeItem(PENDING_VERIFY_KEY);
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  // Restore pending OTP verification screen if user switched to Gmail/email app and Android recreated the activity
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(PENDING_VERIFY_KEY)
+      .then((raw) => {
+        if (!active || !raw) return;
+        try {
+          const parsed = JSON.parse(raw);
+          if (
+            parsed?.email &&
+            parsed?.createdAt &&
+            Date.now() - Number(parsed.createdAt) < PENDING_VERIFY_MAX_AGE_MS
+          ) {
+            setEmail(parsed.email);
+            if (parsed.firstName || parsed.lastName) {
+              setFirstName(parsed.firstName || '');
+              setLastName(parsed.lastName || '');
+              setBasicInfo(parsed.firstName || '', parsed.lastName || '', parsed.email);
+            }
+            setView('verify');
+          } else {
+            clearPendingVerification();
+          }
+        } catch {
+          clearPendingVerification();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [setBasicInfo]);
 
   useEffect(() => {
     let timer;
@@ -177,17 +238,12 @@ export default function AuthScreen() {
         if (!error) {
           failedLoginCountRef.current = 0;
           loginLockedUntilRef.current = 0;
+          trackAppEvent('login', { method: 'email' }).catch(() => {});
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } else if (error.message.toLowerCase().includes('email not confirmed')) {
+          await savePendingVerification(trimmedEmail);
           setView('verify');
-          showAlert('Please verify your email first. A new code has been sent.', 'info');
-          await supabase.auth
-            .resend({
-              type: 'signup',
-              email: trimmedEmail,
-              options: { emailRedirectTo: AUTH_REDIRECT_URL },
-            })
-            .catch(() => {});
+          showAlert('Enter the 6-digit code sent to your email, or tap Resend.', 'info');
         } else {
           failedLoginCountRef.current += 1;
           if (failedLoginCountRef.current >= MAX_FAILED_LOGIN_ATTEMPTS) {
@@ -218,10 +274,13 @@ export default function AuthScreen() {
           showAlert(signUpError.message);
         } else if (session) {
           setBasicInfo(cleanFirst, cleanLast, trimmedEmail);
+          trackAppEvent('sign_up', { method: 'email' }).catch(() => {});
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
           showAlert('Account created successfully!', 'success');
         } else if (user) {
           setBasicInfo(cleanFirst, cleanLast, trimmedEmail);
+          await savePendingVerification(trimmedEmail, cleanFirst, cleanLast);
+          trackAppEvent('sign_up', { method: 'email_otp' }).catch(() => {});
           setView('verify');
           showAlert('Verification code sent to your email!', 'success');
         }
@@ -270,6 +329,8 @@ export default function AuthScreen() {
             : error.message
         );
       } else if (session) {
+        await clearPendingVerification();
+        trackAppEvent('email_verified').catch(() => {});
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         showAlert('Email verified successfully!', 'success');
       }
@@ -547,7 +608,7 @@ export default function AuthScreen() {
                   <Lock size={20} color="#9CA3AF" />
                   <TextInput
                     className="flex-1 ml-3 text-gray-900 font-bold text-base"
-                    placeholder="Minimum 6 characters"
+                    placeholder={view === 'signup' ? 'Minimum 8 characters' : 'Enter your password'}
                     placeholderTextColor="#CBD5E1"
                     secureTextEntry={!showPassword}
                     textContentType={view === 'signup' ? 'newPassword' : 'password'}
@@ -669,6 +730,8 @@ export default function AuthScreen() {
                     ref={codeInputRef}
                     className="absolute opacity-0 w-full h-full"
                     keyboardType="number-pad"
+                    textContentType="oneTimeCode"
+                    autoComplete="sms-otp"
                     maxLength={6}
                     value={verificationCode}
                     onChangeText={(v) => {
@@ -685,7 +748,7 @@ export default function AuthScreen() {
                 <TouchableOpacity activeOpacity={0.85}
                   onPress={() => handleVerify()}
                   disabled={loading}
-                  className="bg-[#FF5722] py-5 rounded-[24px] items-center shadow-lg shadow-orange-500/30 mb-6"
+                  className="bg-[#FF5722] h-16 rounded-[24px] items-center justify-center shadow-lg shadow-orange-500/30 mb-6"
                 >
                   {loading ? (
                     <ActivityIndicator color="white" />
@@ -705,7 +768,15 @@ export default function AuthScreen() {
                   </TouchableOpacity>
                 </View>
 
-                <TouchableOpacity activeOpacity={0.85} onPress={() => setView('signup')} className="items-center py-2">
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    clearPendingVerification();
+                    setVerificationCode('');
+                    setView('signup');
+                  }}
+                  className="items-center py-2"
+                >
                   <Text className="text-gray-500 font-bold">
                     Wrong email? <Text className="text-[#FF5722]">Go back</Text>
                   </Text>
@@ -715,7 +786,7 @@ export default function AuthScreen() {
 
             {view !== 'verify' && (
               <TouchableOpacity activeOpacity={0.85} 
-                className="bg-[#FF5722] py-5 rounded-[24px] flex-row items-center justify-center shadow-lg shadow-orange-500/40 mt-4"
+                className="bg-[#FF5722] h-16 rounded-[24px] flex-row items-center justify-center shadow-lg shadow-orange-500/40 mt-4"
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
                   if (view === 'forgot') handleResetPassword();

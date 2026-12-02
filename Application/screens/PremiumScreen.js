@@ -37,6 +37,7 @@ import {
 } from '../services/billingService';
 import { useNetworkStore, checkConnectivityNow } from '../services/networkService';
 import { safeOpenUrl } from '../utils/linking';
+import { trackAppEvent } from '../services/analyticsService';
 
 const PRIVACY_URL = 'https://gymgo.milanwebportal.com/privacy.html';
 const TERMS_URL = 'https://gymgo.milanwebportal.com/terms.html';
@@ -60,6 +61,7 @@ export default function PremiumScreen({ navigation }) {
   });
 
   useEffect(() => {
+    trackAppEvent('paywall_view', { source: 'premium_screen' }).catch(() => {});
     getAuthenticatedUser().then((user) => {
       setUserId(user?.id || null);
     });
@@ -99,6 +101,7 @@ export default function PremiumScreen({ navigation }) {
     if (res.cancelled) return;
 
     if (res.success) {
+      trackAppEvent('purchase_success', { item_type: 'subscription', plan: selectedPlan }).catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setStatusModal({
         visible: true,
@@ -155,6 +158,7 @@ export default function PremiumScreen({ navigation }) {
 
     if (res.success) {
       setPromoCode('');
+      trackAppEvent('promo_redeemed', { item_type: 'subscription' }).catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setStatusModal({
         visible: true,

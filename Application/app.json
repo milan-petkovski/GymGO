@@ -3,7 +3,7 @@
     "name": "Gym Go",
     "slug": "GymGO",
     "scheme": "gymgo",
-    "version": "1.0.3",
+    "version": "1.0.4",
     "orientation": "portrait",
     "icon": "./assets/1.png",
     "userInterfaceStyle": "light",
@@ -72,7 +72,7 @@
       "barStyle": "dark-content"
     },
     "android": {
-      "versionCode": 6,
+      "versionCode": 7,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.CAMERA",

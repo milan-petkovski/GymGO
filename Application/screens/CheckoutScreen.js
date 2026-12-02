@@ -36,6 +36,7 @@ import {
 } from '../services/billingService';
 import FadeInView from '../components/FadeInView';
 import { useNetworkStore, checkConnectivityNow } from '../services/networkService';
+import { trackAppEvent } from '../services/analyticsService';
 
 export default function CheckoutScreen({ navigation, route }) {
   const { program, trainer } = route.params || {};
@@ -109,6 +110,7 @@ export default function CheckoutScreen({ navigation, route }) {
     if (res.cancelled) return;
 
     if (res.success) {
+      trackAppEvent('purchase_success', { item_type: 'course', program_id: program?.id || '' }).catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setFeedbackModal({
         visible: true,
@@ -139,6 +141,7 @@ export default function CheckoutScreen({ navigation, route }) {
 
     if (res.success) {
       setPromoCode('');
+      trackAppEvent('promo_redeemed', { item_type: 'course', program_id: program?.id || '' }).catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setFeedbackModal({
         visible: true,

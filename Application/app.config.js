@@ -38,6 +38,8 @@ module.exports = ({ config }) => {
       supabaseAnonKey,
       revenueCatAndroidKey: process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY || '',
       revenueCatIosKey: process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY || '',
+      ga4MeasurementId: process.env.EXPO_PUBLIC_GA4_MEASUREMENT_ID || 'G-V7BCVH74J4',
+      ga4ApiSecret: process.env.EXPO_PUBLIC_GA4_API_SECRET || '',
     },
   };
 };

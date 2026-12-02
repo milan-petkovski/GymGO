@@ -15,6 +15,8 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTopInset } from '../components/OfflineBanner';
+import MainHeader from '../components/MainHeader';
 import {
   Calendar,
   ChevronRight,
@@ -70,6 +72,7 @@ function quick1RM(weightKg, reps) {
 export default function HistoryScreen({ navigation }) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const topInset = useTopInset();
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -625,45 +628,20 @@ export default function HistoryScreen({ navigation }) {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-white" edges={['top']}>
-      <View className="px-6 py-4 flex-row items-center justify-between z-[100] bg-white">
-        <Image
-          source={require('../assets/4.png')}
-          style={{ width: 130, height: 35, resizeMode: 'contain' }}
-        />
-        <View className="flex-row items-center space-x-2">
-          <TouchableOpacity activeOpacity={0.85}
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              setShowMusicModal(true);
-            }}
-            className="p-2.5 rounded-xl border bg-gray-50 border-gray-100"
-          >
-            <Music color="#111" size={20} />
-          </TouchableOpacity>
-          <TouchableOpacity activeOpacity={0.85} 
-            onPress={() =>
-              navigation.navigate('WorkoutPlayer', { mode: 'standard', workoutName: 'New Session' })
-            }
-            className="p-2.5 rounded-xl bg-gray-50 border border-gray-100"
-          >
-            <Plus color="#111" size={20} />
-          </TouchableOpacity>
-          <TouchableOpacity activeOpacity={0.85}
-            onPress={() =>
-              isPremium ? safeOpenUrl(SUPPORT_URL) : navigation.navigate('Premium')
-            }
-            className={`p-2.5 rounded-xl border ${
-              isPremium ? 'bg-blue-50 border-blue-100' : 'bg-orange-50 border-orange-100'
-            }`}
-          >
-            {isPremium ? <Headset color="#3B82F6" size={20} /> : <Crown color="#FF5722" size={20} />}
-          </TouchableOpacity>
-        </View>
-      </View>
+    <View className="flex-1 bg-[#FBFBFB]" style={{ paddingTop: topInset }}>
+      <MainHeader
+        onPressMusic={() => setShowMusicModal(true)}
+        onPressAddWorkout={() =>
+          navigation.navigate('WorkoutPlayer', { mode: 'standard', workoutName: 'New Workout' })
+        }
+        isPremium={isPremium}
+        onPressPremium={() =>
+          isPremium ? safeOpenUrl(SUPPORT_URL) : navigation.navigate('Premium')
+        }
+      />
 
       {loading && page === 0 ? (
-        <View className="flex-1 items-center justify-center bg-white z-50">
+        <View className="flex-1 items-center justify-center bg-[#FBFBFB] z-50">
           <ActivityIndicator color="#FF5722" size="large" />
           <Text className="text-gray-400 font-bold mt-4 uppercase text-[10px] tracking-[3px]">
             Syncing Training Logs...
@@ -952,6 +930,6 @@ export default function HistoryScreen({ navigation }) {
       </Modal>
 
       <SoundtrackModal visible={showMusicModal} onClose={() => setShowMusicModal(false)} />
-    </SafeAreaView>
+    </View>
   );
 }

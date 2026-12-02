@@ -14,7 +14,8 @@ import {
   Platform,
   AppState,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTopInset } from '../components/OfflineBanner';
+import MainHeader from '../components/MainHeader';
 import {
   initialize,
   readRecords,
@@ -255,6 +256,7 @@ const SectionHeader = React.memo(function SectionHeader({ label, title, onPress 
 });
 
 export default function HomeScreen({ navigation }) {
+  const topInset = useTopInset();
   const [userName, setUserName] = useState('');
   const [stats, setStats] = useState({
     todayCalories: 0,
@@ -857,40 +859,20 @@ export default function HomeScreen({ navigation }) {
   const calorieProgress = Math.min(100, (stats.todayIntake / safeCalorieGoal) * 100);
 
   return (
-    <SafeAreaView className="flex-1 bg-[#FBFBFB]" edges={['top']}>
+    <View className="flex-1 bg-[#FBFBFB]" style={{ paddingTop: topInset }}>
       {/* HEADER */}
-      <View className="px-6 py-4 flex-row items-center justify-between z-[100]">
-        <Image source={require('../assets/4.png')} style={{ width: 130, height: 35, resizeMode: 'contain' }} />
-        <View className="flex-row items-center space-x-2">
-          <TouchableOpacity activeOpacity={0.85} 
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              setShowMusicModal(true);
-            }}
-            className="p-2.5 rounded-xl border bg-gray-50 border-gray-100"
-          >
-            <Music color="#111" size={20} />
-          </TouchableOpacity>
-          <TouchableOpacity activeOpacity={0.85}
-            onPress={() => navigation.navigate('WorkoutPlayer', { mode: 'standard', workoutName: 'New Workout' })}
-            className="p-2.5 rounded-xl bg-gray-50 border border-gray-100"
-          >
-            <Plus color="#111" size={20} />
-          </TouchableOpacity>
-          <TouchableOpacity activeOpacity={0.85} 
-            onPress={() =>
-              isPremium
-                ? safeOpenUrl('https://gymgo.milanwebportal.com/support.html')
-                : navigation.navigate('Premium')
-            }
-            className={`p-2.5 rounded-xl border ${
-              isPremium ? 'bg-blue-50 border-blue-100' : 'bg-orange-50 border-orange-100'
-            }`}
-          >
-            {isPremium ? <Headset color="#3B82F6" size={20} /> : <Crown color="#FF5722" size={20} />}
-          </TouchableOpacity>
-        </View>
-      </View>
+      <MainHeader
+        onPressMusic={() => setShowMusicModal(true)}
+        onPressAddWorkout={() =>
+          navigation.navigate('WorkoutPlayer', { mode: 'standard', workoutName: 'New Workout' })
+        }
+        isPremium={isPremium}
+        onPressPremium={() =>
+          isPremium
+            ? safeOpenUrl('https://gymgo.milanwebportal.com/support.html')
+            : navigation.navigate('Premium')
+        }
+      />
 
       {loading ? (
         <View className="flex-1 items-center justify-center z-50">
@@ -1502,6 +1484,6 @@ export default function HomeScreen({ navigation }) {
           </Text>
         </View>
       )}
-    </SafeAreaView>
+    </View>
   );
 }

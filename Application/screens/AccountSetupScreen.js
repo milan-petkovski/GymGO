@@ -46,6 +46,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { useOnboardingStore } from '../store/useOnboardingStore';
 import { isNetworkError, useNetworkStore, checkConnectivityNow } from '../services/networkService';
+import { trackAppEvent } from '../services/analyticsService';
 
 const GOALS = [
   { id: 'muscle_gain', label: 'Muscle Gain', Icon: Dumbbell },
@@ -391,6 +392,10 @@ export default function AccountSetupScreen({ onComplete }) {
         }),
       ]);
 
+      trackAppEvent('onboarding_complete', {
+        goal: store.goal || 'muscle_gain',
+        activity_level: store.activityLevel || 'moderate',
+      }).catch(() => {});
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onComplete();
     } catch (error) {

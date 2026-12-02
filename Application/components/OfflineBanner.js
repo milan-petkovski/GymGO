@@ -5,6 +5,19 @@ import { WifiOff, RefreshCw, CheckCircle2 } from 'lucide-react-native';
 import { useNetworkStore, checkConnectivityNow } from '../services/networkService';
 import { flushOfflineQueue } from '../services/offlineQueue';
 
+/**
+ * Returns 0 when the top OfflineBanner is visible (because the banner already
+ * consumes insets.top), and insets.top otherwise — preventing double top gap.
+ */
+export function useTopInset() {
+  const insets = useSafeAreaInsets();
+  const isOnline = useNetworkStore((s) => s.isOnline);
+  const isSyncing = useNetworkStore((s) => s.isSyncing);
+  const pendingCount = useNetworkStore((s) => s.pendingCount);
+  const bannerOccupyingTop = !isOnline || isSyncing || pendingCount > 0;
+  return bannerOccupyingTop ? 0 : insets.top;
+}
+
 export default function OfflineBanner() {
   const insets = useSafeAreaInsets();
   const isOnline = useNetworkStore((s) => s.isOnline);
@@ -90,7 +103,7 @@ export default function OfflineBanner() {
               }}
               numberOfLines={1}
             >
-              Changes are saved locally and sync when online
+              Saved locally • Syncs when online
             </Text>
           </View>
         </View>

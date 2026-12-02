@@ -8,7 +8,9 @@ const SUPABASE_TICKETS_URL = 'https://vsnvcwbltztstvagxdpe.supabase.co/rest/v1/s
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_jhGGofItjzp11Gt30cQ-3w_vVGjRaDS';
 
 function trackEvent(eventName, params = {}) {
-  if (typeof window.gtag === 'function') {
+  if (typeof window.gymgoTrack === 'function') {
+    window.gymgoTrack(eventName, params);
+  } else if (typeof window.gtag === 'function') {
     window.gtag('event', eventName, params);
   }
 }

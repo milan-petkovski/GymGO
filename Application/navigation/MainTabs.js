@@ -34,7 +34,7 @@ export default function MainTabs() {
       screenOptions={{
         headerShown: false,
         lazy: true,
-        freezeOnBlur: true,
+        sceneStyle: { backgroundColor: '#FBFBFB' },
         tabBarHideOnKeyboard: true,
         tabBarAllowFontScaling: false,
         tabBarActiveTintColor: '#FF5722',
