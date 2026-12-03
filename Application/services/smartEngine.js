@@ -517,13 +517,26 @@ function resolveAge(profile) {
 }
 
 /**
+ * Deterministic walking calorie burn estimate from step count and body weight.
+ * ~0.04 kcal/step at 70 kg, scaled linearly by weight (~40 kcal per 1,000 steps at 70 kg).
+ */
+export function estimateStepCalories(steps, weightKg = 75) {
+  const safeSteps = Math.max(0, Number(steps) || 0);
+  if (safeSteps <= 0) return 0;
+  const safeWeight = Math.max(35, Math.min(250, Number(weightKg) || 75));
+  return Math.round(safeSteps * 0.04 * (safeWeight / 70));
+}
+
+/**
  * Calculates Mifflin-St Jeor BMR, TDEE, macro splits, hydration goal, and
  * smooth adaptive TDEE calibration when >= 3 weight logs span >= 10 days.
+ * Optionally adds daily step-burned calories to the active daily calorie target.
  */
 export function calculateNutritionTargets(
   profile = {},
   goalType = 'muscle_gain',
-  recentMeasurements = []
+  recentMeasurements = [],
+  options = {}
 ) {
   const weightKg = Math.max(35, Number(profile?.weight_kg ?? profile?.weightKg ?? profile?.weight) || 75);
   const heightCm = Math.max(120, Number(profile?.height_cm ?? profile?.heightCm ?? profile?.height) || 175);
@@ -623,11 +636,19 @@ export function calculateNutritionTargets(
   }
 
   const minCalorieFloor = isFemale ? 1400 : 1650;
-  let calorieGoal = tdee + calorieDelta + adaptiveAdjustment;
-  if (calorieDelta < 0 || calorieGoal < minCalorieFloor) {
-    calorieGoal = Math.max(minCalorieFloor, calorieGoal);
+  let baseCalorieGoal = tdee + calorieDelta + adaptiveAdjustment;
+  if (calorieDelta < 0 || baseCalorieGoal < minCalorieFloor) {
+    baseCalorieGoal = Math.max(minCalorieFloor, baseCalorieGoal);
   }
-  calorieGoal = Math.round(calorieGoal);
+  baseCalorieGoal = Math.round(baseCalorieGoal);
+
+  const explicitStepCalories = Number(options?.stepCalories);
+  const stepCalories =
+    Number.isFinite(explicitStepCalories) && explicitStepCalories > 0
+      ? Math.round(explicitStepCalories)
+      : estimateStepCalories(options?.todaySteps, weightKg);
+
+  const calorieGoal = Math.round(baseCalorieGoal + stepCalories);
 
   const protein = Math.round(proteinPerKg * weightKg);
   const fats = Math.round((calorieGoal * fatCalorieRatio) / 9);
@@ -641,6 +662,8 @@ export function calculateNutritionTargets(
   return {
     bmr,
     tdee,
+    baseCalorieGoal,
+    stepCalories,
     calorieGoal,
     adaptiveAdjustment,
     waterGoalMl,

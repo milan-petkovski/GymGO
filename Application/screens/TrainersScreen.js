@@ -12,10 +12,9 @@ import {
   ActivityIndicator,
   Modal,
   RefreshControl,
-  Linking,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTopInset } from '../components/OfflineBanner';
 import MainHeader from '../components/MainHeader';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
@@ -26,14 +25,11 @@ import {
   ChevronRight,
   Filter,
   CheckCircle2,
-  Crown,
-  Headset,
   X,
-  Music,
   BookOpen,
   Mail,
 } from 'lucide-react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
@@ -49,6 +45,9 @@ const GYMGO_TEAM_IMG = require('../assets/gymgo-team.jpg');
 export default function TrainersScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const topInset = useTopInset();
+  const scrollRef = useRef(null);
+  const pendingScrollTopRef = useRef(false);
+  useScrollToTop(scrollRef);
   const [searchQuery, setSearchQuery] = useState('');
   const [trainers, setTrainers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -282,9 +281,25 @@ export default function TrainersScreen({ navigation }) {
     return Array.from(specs);
   }, [trainers]);
 
+  useEffect(() => {
+    const unsubTabPress = navigation.addListener('tabPress', () => {
+      pendingScrollTopRef.current = true;
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      });
+    });
+    return unsubTabPress;
+  }, [navigation]);
+
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
+      if (pendingScrollTopRef.current) {
+        pendingScrollTopRef.current = false;
+        requestAnimationFrame(() => {
+          scrollRef.current?.scrollTo({ y: 0, animated: false });
+        });
+      }
       const now = Date.now();
       if (!isFetchingRef.current && (!hasLoadedOnceRef.current || now - lastFetchAtRef.current >= 1500)) {
         isFetchingRef.current = true;
@@ -340,6 +355,7 @@ export default function TrainersScreen({ navigation }) {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
           className="flex-1"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 }}

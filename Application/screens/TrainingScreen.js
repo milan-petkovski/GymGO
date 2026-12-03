@@ -4,10 +4,7 @@ import {
   Text,
   TouchableOpacity,
   ScrollView,
-  Image,
-  Animated,
   ActivityIndicator,
-  Linking,
   RefreshControl,
   AppState,
 } from 'react-native';
@@ -20,11 +17,8 @@ import {
   ChevronRight,
   Sparkles,
   Zap,
-  Crown,
-  Headset,
   Lock,
   Play,
-  Music,
   Dumbbell,
   Utensils,
   Coffee,
@@ -37,7 +31,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import { startOfDay, format } from 'date-fns';
 import Svg, { Circle } from 'react-native-svg';
 import AdBanner from '../components/AdBanner';
@@ -47,6 +41,7 @@ import FoodLogModal from '../components/FoodLogModal';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
 import { safeOpenUrl } from '../utils/linking';
 import { calculateNutritionTargets, generateSmartRoutine } from '../services/smartEngine';
+import { fetchTodayHealthConnectMetrics } from '../services/healthConnectSafe';
 import { mergeTemplatesWithCatalog } from '../data/workoutCatalog';
 import { FOOD_DATABASE_COUNT } from '../data/foodDatabase';
 import { loadActiveWorkoutDraft, clearActiveWorkoutDraft } from '../services/activeWorkoutStorage';
@@ -111,6 +106,9 @@ function summarizeMealsTotals(mealsList) {
 
 export default function TrainingScreen({ navigation }) {
   const topInset = useTopInset();
+  const scrollRef = useRef(null);
+  const pendingScrollTopRef = useRef(false);
+  useScrollToTop(scrollRef);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const isFocusedRef = useRef(false);
@@ -125,6 +123,8 @@ export default function TrainingScreen({ navigation }) {
   const [stats, setStats] = useState({
     todayCalories: 0,
     calorieGoal: 2000,
+    baseCalorieGoal: 2000,
+    stepCalories: 0,
     todayIntake: 0,
     waterIntake: 0,
     waterGoal: 2500,
@@ -191,6 +191,10 @@ export default function TrainingScreen({ navigation }) {
           ...(cached.templates || []),
         ].filter((t) => !overlay?.deletedRoutineIds?.has(t.id));
 
+        const cachedBaseCalorieGoal =
+          Number(cached.stats?.baseCalorieGoal) || Number(cached.stats?.calorieGoal) || 2000;
+        const cachedStepCalories = isSameDay ? Number(cached.stats?.stepCalories) || 0 : 0;
+
         setIsPremium(Boolean(cached.isPremium));
         setTemplates(mergedTemplates.length > 0 ? mergedTemplates : mergeTemplatesWithCatalog([]));
         if (cached.smartRoutine) setSmartRoutine(cached.smartRoutine);
@@ -203,6 +207,11 @@ export default function TrainingScreen({ navigation }) {
           carbs: totals.carbs,
           fats: totals.fats,
           waterIntake: baseWater + (Number(overlay?.pendingWaterTodayMl) || 0),
+          stepCalories: cachedStepCalories,
+          baseCalorieGoal: cachedBaseCalorieGoal,
+          calorieGoal: isSameDay
+            ? Number(cached.stats?.calorieGoal) || cachedBaseCalorieGoal
+            : cachedBaseCalorieGoal,
         });
         return true;
       };
@@ -317,10 +326,21 @@ export default function TrainingScreen({ navigation }) {
       const profileWithLatestWeight = { ...(profile || {}), weight_kg: latestWeight };
       const goalType = activeGoals?.[0]?.type || profile?.goal || 'muscle_gain';
 
+      let liveSteps = profile?.google_fit_connected ? Number(profile?.daily_steps) || 0 : 0;
+      if (profile?.google_fit_connected) {
+        const hcMetrics = await fetchTodayHealthConnectMetrics({ promptForPermission: false }).catch(
+          () => null
+        );
+        if (hcMetrics?.connected) {
+          liveSteps = hcMetrics.daily_steps;
+        }
+      }
+
       const nutritionTargets = calculateNutritionTargets(
         profileWithLatestWeight,
         goalType,
-        measurements || []
+        measurements || [],
+        { todaySteps: liveSteps }
       );
 
       const serverTemplatesList = mergeTemplatesWithCatalog(templatesData || []);
@@ -404,6 +424,8 @@ export default function TrainingScreen({ navigation }) {
         fats: mealTotals.fats,
         macroGoals: nutritionTargets.macroGoals,
         calorieGoal: nutritionTargets.calorieGoal,
+        baseCalorieGoal: nutritionTargets.baseCalorieGoal,
+        stepCalories: nutritionTargets.stepCalories,
       };
 
       setTemplates(templatesList);
@@ -461,9 +483,25 @@ export default function TrainingScreen({ navigation }) {
     };
   }, [fetchData]);
 
+  useEffect(() => {
+    const unsubTabPress = navigation.addListener('tabPress', () => {
+      pendingScrollTopRef.current = true;
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      });
+    });
+    return unsubTabPress;
+  }, [navigation]);
+
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
+      if (pendingScrollTopRef.current) {
+        pendingScrollTopRef.current = false;
+        requestAnimationFrame(() => {
+          scrollRef.current?.scrollTo({ y: 0, animated: false });
+        });
+      }
       loadActiveWorkoutDraft().then(setActiveDraft);
       const now = Date.now();
       if (!hasLoadedOnceRef.current || now - lastFetchAtRef.current >= 1500) {
@@ -776,6 +814,7 @@ export default function TrainingScreen({ navigation }) {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
           className="flex-1"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 0 }}
@@ -1202,13 +1241,18 @@ export default function TrainingScreen({ navigation }) {
                   </View>
                 </View>
 
-                <View className="bg-white/10 px-6 py-2.5 rounded-full border border-white/10">
-                  <Text className="text-white font-black text-xs uppercase tracking-widest">
+                <View className="bg-white/10 px-6 py-2.5 rounded-full border border-white/20">
+                  <Text className="text-white font-black text-xs uppercase tracking-wider text-center">
                     {stats.todayIntake >= stats.calorieGoal
                       ? 'TARGET ACHIEVED'
                       : `${Math.max(0, stats.calorieGoal - stats.todayIntake)} KCAL REMAINING`}
                   </Text>
                 </View>
+                {stats.stepCalories > 0 && (
+                  <Text className="text-emerald-300 font-bold text-[11px] mt-2">
+                    Includes +{stats.stepCalories} kcal from today's steps
+                  </Text>
+                )}
               </View>
 
               {/* COMPACT MACRO GRID */}

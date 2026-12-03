@@ -10,7 +10,6 @@ import {
   ScrollView,
   ActivityIndicator,
   Animated,
-  Linking,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -458,23 +457,27 @@ export default function AuthScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
       >
         <ScrollView
-          contentContainerStyle={{ flexGrow: 1 }}
+          contentContainerStyle={{ flexGrow: 1, paddingBottom: 24 }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          className="p-6"
+          className="px-6 pt-3"
         >
           {view === 'forgot' && (
-            <TouchableOpacity activeOpacity={0.85} onPress={() => setView('login')} className="mb-4 self-start p-2 -ml-2">
+            <TouchableOpacity activeOpacity={0.85} onPress={() => setView('login')} className="mb-2 self-start p-2 -ml-2">
               <ChevronLeft color="#111" size={28} />
             </TouchableOpacity>
           )}
 
-          <View className="items-center mt-4 mb-10">
+          <View className="items-center mt-1 mb-5">
             <Image
               source={require('../assets/2.png')}
-              style={{ width: 96, height: 96, resizeMode: 'contain' }}
+              style={{ width: 68, height: 68, resizeMode: 'contain' }}
             />
-            <Text className="text-3xl font-black text-gray-900 mt-4 text-center w-full">
+            <Text
+              className="text-2xl font-black text-gray-900 mt-2.5 text-center w-full"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
               {view === 'login'
                 ? 'Welcome Back'
                 : view === 'signup'
@@ -483,32 +486,80 @@ export default function AuthScreen() {
                 ? 'Verify Email'
                 : 'Reset Password'}
             </Text>
-            <Text className="text-gray-500 mt-2 font-medium text-center px-4">
+            <Text className="text-gray-500 mt-1 text-sm font-medium text-center px-2">
               {view === 'login'
                 ? 'Continue your training progression with precision'
                 : view === 'signup'
-                ? 'Build strength, track macros, and master progressive overload'
+                ? 'Build strength, track meals, and follow your plan'
                 : view === 'verify'
                 ? 'Enter the 6-digit verification code sent to your inbox'
                 : 'Enter your email address to receive a password reset link'}
             </Text>
           </View>
 
-          <View className="space-y-4">
+          {(view === 'login' || view === 'signup') && (
+            <View className="flex-row bg-gray-100 p-1.5 rounded-2xl mb-5 border border-gray-200/70">
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  if (view === 'login') return;
+                  Haptics.selectionAsync().catch(() => {});
+                  setView('login');
+                  setFieldErrors({});
+                }}
+                className={`flex-1 py-3 rounded-xl items-center justify-center ${
+                  view === 'login' ? 'bg-white shadow-sm' : ''
+                }`}
+              >
+                <Text
+                  className={`font-black text-sm ${
+                    view === 'login' ? 'text-gray-900' : 'text-gray-500'
+                  }`}
+                  numberOfLines={1}
+                >
+                  Login
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  if (view === 'signup') return;
+                  Haptics.selectionAsync().catch(() => {});
+                  setView('signup');
+                  setFieldErrors({});
+                  setAgreedToTerms(false);
+                }}
+                className={`flex-1 py-3 rounded-xl items-center justify-center ${
+                  view === 'signup' ? 'bg-white shadow-sm' : ''
+                }`}
+              >
+                <Text
+                  className={`font-black text-sm ${
+                    view === 'signup' ? 'text-[#FF5722]' : 'text-gray-500'
+                  }`}
+                  numberOfLines={1}
+                >
+                  Create Account
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <View className="space-y-3">
             {view === 'signup' && (
-              <View className="flex-row space-x-3 mb-4">
+              <View className="flex-row space-x-3 mb-3">
                 <View className="flex-1">
-                  <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">First Name</Text>
+                  <Text className="text-xs font-bold text-gray-700 mb-1.5 ml-1">First Name</Text>
                   <View
                     className={`flex-row items-center bg-gray-50 border ${
-                      fieldErrors.firstName ? 'border-rose-400' : 'border-gray-100'
-                    } rounded-2xl px-4 h-16`}
+                      fieldErrors.firstName ? 'border-rose-400' : 'border-gray-200'
+                    } rounded-2xl px-3.5 h-14`}
                   >
-                    <User size={20} color="#9CA3AF" />
+                    <User size={18} color="#9CA3AF" />
                     <TextInput
-                      className="flex-1 ml-3 text-gray-900 font-bold text-base"
+                      className="flex-1 ml-2.5 text-gray-900 font-bold text-sm"
                       placeholder="First name"
-                      placeholderTextColor="#CBD5E1"
+                      placeholderTextColor="#94A3B8"
                       value={firstName}
                       onChangeText={(v) => {
                         setFirstName(v);
@@ -527,17 +578,17 @@ export default function AuthScreen() {
                 </View>
 
                 <View className="flex-1">
-                  <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">Last Name</Text>
+                  <Text className="text-xs font-bold text-gray-700 mb-1.5 ml-1">Last Name</Text>
                   <View
                     className={`flex-row items-center bg-gray-50 border ${
-                      fieldErrors.lastName ? 'border-rose-400' : 'border-gray-100'
-                    } rounded-2xl px-4 h-16`}
+                      fieldErrors.lastName ? 'border-rose-400' : 'border-gray-200'
+                    } rounded-2xl px-3.5 h-14`}
                   >
-                    <User size={20} color="#9CA3AF" />
+                    <User size={18} color="#9CA3AF" />
                     <TextInput
-                      className="flex-1 ml-3 text-gray-900 font-bold text-base"
+                      className="flex-1 ml-2.5 text-gray-900 font-bold text-sm"
                       placeholder="Last name"
-                      placeholderTextColor="#CBD5E1"
+                      placeholderTextColor="#94A3B8"
                       value={lastName}
                       onChangeText={(v) => {
                         setLastName(v);
@@ -559,18 +610,18 @@ export default function AuthScreen() {
             )}
 
             {view !== 'verify' && (
-              <View className="mb-4">
-                <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">Email Address</Text>
+              <View className="mb-3">
+                <Text className="text-xs font-bold text-gray-700 mb-1.5 ml-1">Email Address</Text>
                 <View
                   className={`flex-row items-center bg-gray-50 border ${
-                    fieldErrors.email ? 'border-rose-400' : 'border-gray-100'
-                  } rounded-2xl px-4 h-16`}
+                    fieldErrors.email ? 'border-rose-400' : 'border-gray-200'
+                  } rounded-2xl px-4 h-14`}
                 >
-                  <Mail size={20} color="#9CA3AF" />
+                  <Mail size={18} color="#9CA3AF" />
                   <TextInput
-                    className="flex-1 ml-3 text-gray-900 font-bold text-base"
+                    className="flex-1 ml-3 text-gray-900 font-bold text-sm"
                     placeholder="email@example.com"
-                    placeholderTextColor="#CBD5E1"
+                    placeholderTextColor="#94A3B8"
                     autoCapitalize="none"
                     keyboardType="email-address"
                     textContentType="emailAddress"
@@ -598,18 +649,18 @@ export default function AuthScreen() {
             )}
 
             {view !== 'forgot' && view !== 'verify' && (
-              <View className="mb-4">
-                <Text className="text-sm font-bold text-gray-700 mb-2 ml-1">Password</Text>
+              <View className="mb-2">
+                <Text className="text-xs font-bold text-gray-700 mb-1.5 ml-1">Password</Text>
                 <View
                   className={`flex-row items-center bg-gray-50 border ${
-                    fieldErrors.password ? 'border-rose-400' : 'border-gray-100'
-                  } rounded-2xl px-4 h-16`}
+                    fieldErrors.password ? 'border-rose-400' : 'border-gray-200'
+                  } rounded-2xl px-4 h-14`}
                 >
-                  <Lock size={20} color="#9CA3AF" />
+                  <Lock size={18} color="#9CA3AF" />
                   <TextInput
-                    className="flex-1 ml-3 text-gray-900 font-bold text-base"
+                    className="flex-1 ml-3 text-gray-900 font-bold text-sm"
                     placeholder={view === 'signup' ? 'Minimum 8 characters' : 'Enter your password'}
-                    placeholderTextColor="#CBD5E1"
+                    placeholderTextColor="#94A3B8"
                     secureTextEntry={!showPassword}
                     textContentType={view === 'signup' ? 'newPassword' : 'password'}
                     autoComplete={view === 'signup' ? 'password-new' : 'password'}
@@ -623,8 +674,8 @@ export default function AuthScreen() {
                     returnKeyType="done"
                     onSubmitEditing={() => handleAuth()}
                   />
-                  <TouchableOpacity activeOpacity={0.85}  onPress={() => setShowPassword(!showPassword)} className="p-2">
-                    {showPassword ? <EyeOff size={20} color="#9CA3AF" /> : <Eye size={20} color="#9CA3AF" />}
+                  <TouchableOpacity activeOpacity={0.85} onPress={() => setShowPassword(!showPassword)} className="p-2">
+                    {showPassword ? <EyeOff size={18} color="#9CA3AF" /> : <Eye size={18} color="#9CA3AF" />}
                   </TouchableOpacity>
                 </View>
                 {fieldErrors.password && (
@@ -639,23 +690,23 @@ export default function AuthScreen() {
                       Haptics.selectionAsync().catch(() => {});
                       setView('forgot');
                     }}
-                    className="self-end mt-2 mb-4 py-1"
+                    className="self-end mt-1.5 mb-2 py-1"
                   >
-                    <Text className="text-[#FF5722] font-bold text-sm">Forgot Password?</Text>
+                    <Text className="text-[#FF5722] font-bold text-xs">Forgot Password?</Text>
                   </TouchableOpacity>
                 )}
               </View>
             )}
 
             {view === 'signup' && (
-              <View className="mb-6">
+              <View className="mb-3 mt-1">
                 <View className="flex-row items-center">
                   <TouchableOpacity activeOpacity={0.85} 
                     onPress={() => {
                       setAgreedToTerms(!agreedToTerms);
                       clearFieldError('terms');
                     }}
-                    className={`w-7 h-7 rounded-lg border-2 items-center justify-center mr-3 ${
+                    className={`w-6 h-6 rounded-lg border-2 items-center justify-center mr-3 ${
                       agreedToTerms
                         ? 'bg-[#FF5722] border-[#FF5722]'
                         : fieldErrors.terms
@@ -663,9 +714,9 @@ export default function AuthScreen() {
                         : 'border-gray-300'
                     }`}
                   >
-                    {agreedToTerms && <Check size={16} color="white" strokeWidth={3} />}
+                    {agreedToTerms && <Check size={14} color="white" strokeWidth={3} />}
                   </TouchableOpacity>
-                  <Text className="text-gray-600 text-[13px] font-medium flex-1">
+                  <Text className="text-gray-600 text-[12px] font-medium flex-1 leading-4">
                     I agree to the{' '}
                     <Text
                       onPress={() => safeOpenUrl(PRIVACY_URL)}
@@ -684,7 +735,7 @@ export default function AuthScreen() {
                   </Text>
                 </View>
                 {fieldErrors.terms && (
-                  <Text className="text-rose-500 text-xs font-semibold ml-10 mt-1">
+                  <Text className="text-rose-500 text-xs font-semibold ml-9 mt-1">
                     {fieldErrors.terms}
                   </Text>
                 )}
@@ -786,7 +837,7 @@ export default function AuthScreen() {
 
             {view !== 'verify' && (
               <TouchableOpacity activeOpacity={0.85} 
-                className="bg-[#FF5722] h-16 rounded-[24px] flex-row items-center justify-center shadow-lg shadow-orange-500/40 mt-4"
+                className="bg-[#FF5722] h-14 rounded-[22px] flex-row items-center justify-center shadow-lg shadow-orange-500/40 mt-2"
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
                   if (view === 'forgot') handleResetPassword();
@@ -798,14 +849,14 @@ export default function AuthScreen() {
                   <ActivityIndicator color="white" />
                 ) : (
                   <>
-                    <Text className="text-white text-xl font-black mr-2">
+                    <Text className="text-white text-lg font-black mr-2">
                       {view === 'login'
                         ? 'Login'
                         : view === 'signup'
                         ? 'Create Account'
                         : 'Send Reset Link'}
                     </Text>
-                    <ArrowRight color="white" size={24} />
+                    <ArrowRight color="white" size={20} />
                   </>
                 )}
               </TouchableOpacity>
@@ -813,9 +864,9 @@ export default function AuthScreen() {
           </View>
 
           {view !== 'verify' && view !== 'forgot' && (
-            <View className="items-center mt-10 mb-8 px-2">
-              <View className="flex-row flex-wrap items-center justify-center bg-gray-50 px-5 py-3.5 rounded-full border border-gray-100 max-w-full">
-                <Text className="text-gray-500 font-medium text-center" style={{ flexShrink: 1 }}>
+            <View className="items-center mt-5 mb-4 px-2">
+              <View className="flex-row flex-wrap items-center justify-center bg-gray-50 px-5 py-3 rounded-full border border-gray-100 max-w-full">
+                <Text className="text-gray-500 font-medium text-sm text-center" style={{ flexShrink: 1 }}>
                   {view === 'login' ? 'Do not have an account? ' : 'Already have an account? '}
                 </Text>
                 <TouchableOpacity activeOpacity={0.85}
@@ -826,7 +877,7 @@ export default function AuthScreen() {
                     setAgreedToTerms(false);
                   }}
                 >
-                  <Text className="text-[#FF5722] font-bold">
+                  <Text className="text-[#FF5722] font-bold text-sm">
                     {view === 'login' ? 'Sign Up' : 'Login'}
                   </Text>
                 </TouchableOpacity>

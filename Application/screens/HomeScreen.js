@@ -8,21 +8,13 @@ import {
   Animated,
   Easing,
   ActivityIndicator,
-  Linking,
   RefreshControl,
-  Modal,
   Platform,
   AppState,
 } from 'react-native';
 import { useTopInset } from '../components/OfflineBanner';
 import MainHeader from '../components/MainHeader';
-import {
-  initialize,
-  readRecords,
-  getGrantedPermissions,
-  getSdkStatus,
-  SdkAvailabilityStatus,
-} from '../services/healthConnectSafe';
+import { fetchTodayHealthConnectMetrics } from '../services/healthConnectSafe';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
 import { fetchPublicProfileCards } from '../services/publicProfilesService';
 import {
@@ -33,7 +25,6 @@ import {
   ChevronRight,
   Dumbbell,
   Users,
-  Headset,
   X,
   Sparkles,
   CheckCircle2,
@@ -41,23 +32,26 @@ import {
   Award,
   HelpCircle,
   ChevronDown,
-  Plus,
   Star,
   Activity,
   Footprints,
-  Music,
   Play,
   Droplet,
+  Utensils,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import { startOfDay, format } from 'date-fns';
 import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
 import FoodLogModal from '../components/FoodLogModal';
 import HydrationModal from '../components/HydrationModal';
-import { calculateNutritionTargets, calculateStreak } from '../services/smartEngine';
+import {
+  calculateNutritionTargets,
+  calculateStreak,
+  estimateStepCalories,
+} from '../services/smartEngine';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
 import { safeOpenUrl } from '../utils/linking';
 import { loadActiveWorkoutDraft, clearActiveWorkoutDraft } from '../services/activeWorkoutStorage';
@@ -257,10 +251,15 @@ const SectionHeader = React.memo(function SectionHeader({ label, title, onPress 
 
 export default function HomeScreen({ navigation }) {
   const topInset = useTopInset();
+  const scrollRef = useRef(null);
+  const pendingScrollTopRef = useRef(false);
+  useScrollToTop(scrollRef);
   const [userName, setUserName] = useState('');
   const [stats, setStats] = useState({
     todayCalories: 0,
     calorieGoal: 2000,
+    baseCalorieGoal: 2000,
+    stepCalories: 0,
     todayIntake: 0,
     waterIntake: 0,
     waterGoal: 2500,
@@ -341,40 +340,16 @@ export default function HomeScreen({ navigation }) {
   };
 
   const syncHealthData = async () => {
-    if (Platform.OS !== 'android') return null;
-    try {
-      const sdkStatus = await getSdkStatus();
-      if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE) {
-        return null;
-      }
-
-      const isInit = await initialize();
-      if (!isInit) return null;
-
-      const granted = await getGrantedPermissions();
-      const hasStepsPerm =
-        Array.isArray(granted) &&
-        granted.some((p) => p?.recordType === 'Steps' && p?.accessType === 'read');
-      if (!hasStepsPerm) return null;
-
-      const now = new Date();
-      const startTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-      const endTime = now.toISOString();
-
-      const stepsResult = await readRecords('Steps', {
-        timeRangeFilter: {
-          operator: 'between',
-          startTime,
-          endTime,
-        },
-      });
-
-      const records = Array.isArray(stepsResult) ? stepsResult : stepsResult?.records || [];
-      const totalSteps = records.reduce((acc, cur) => acc + (cur.count || 0), 0);
-      return { totalSteps, connected: true };
-    } catch {
-      return { totalSteps: 0, connected: false };
+    const metrics = await fetchTodayHealthConnectMetrics({ promptForPermission: false });
+    if (!metrics || metrics.unavailable || metrics.permissionDenied || !metrics.connected) {
+      return null;
     }
+    return {
+      totalSteps: metrics.daily_steps,
+      dailyCalories: metrics.daily_calories,
+      dailyDistance: metrics.daily_distance,
+      connected: true,
+    };
   };
 
   const fetchUserData = useCallback(async () => {
@@ -395,6 +370,10 @@ export default function HomeScreen({ navigation }) {
         const baseIntake = isSameDayCache ? Number(cached.stats?.todayIntake) || 0 : 0;
         const baseWater = isSameDayCache ? Number(cached.stats?.waterIntake) || 0 : 0;
         const baseTodayBurned = isSameDayCache ? Number(cached.stats?.todayCalories) || 0 : 0;
+        const cachedBaseCalorieGoal =
+          Number(cached.stats?.baseCalorieGoal) || Number(cached.stats?.calorieGoal) || 2000;
+        const cachedStepCalories = isSameDayCache ? Number(cached.stats?.stepCalories) || 0 : 0;
+        const cachedSteps = isSameDayCache ? Number(cached.stats?.todaySteps) || 0 : 0;
 
         const pendingMealsCal = sum(overlay?.pendingMealsToday, 'calories');
         const pendingWaterMl = Number(overlay?.pendingWaterTodayMl) || 0;
@@ -428,6 +407,12 @@ export default function HomeScreen({ navigation }) {
           todayCalories: baseTodayBurned + pendingBurnedToday,
           todayIntake: baseIntake + pendingMealsCal,
           waterIntake: baseWater + pendingWaterMl,
+          todaySteps: cachedSteps,
+          stepCalories: cachedStepCalories,
+          baseCalorieGoal: cachedBaseCalorieGoal,
+          calorieGoal: isSameDayCache
+            ? Number(cached.stats?.calorieGoal) || cachedBaseCalorieGoal
+            : cachedBaseCalorieGoal,
           sessionCount: Math.max(
             0,
             (Number(cached.stats?.sessionCount) || 0) +
@@ -585,10 +570,38 @@ export default function HomeScreen({ navigation }) {
         80;
       const profileWithLatestWeight = { ...(profile || {}), weight_kg: latestWeight };
       const goalType = activeGoals?.[0]?.type || profile?.goal || 'muscle_gain';
+
+      let liveSteps = Number(profile?.daily_steps) || 0;
+      if (profile?.google_fit_connected && healthResult?.connected) {
+        liveSteps = healthResult.totalSteps;
+        const resolvedDailyCalories =
+          healthResult.dailyCalories > 0
+            ? healthResult.dailyCalories
+            : estimateStepCalories(liveSteps, latestWeight);
+        const stepsChanged =
+          liveSteps !== (Number(profile?.daily_steps) || 0) ||
+          resolvedDailyCalories !== (Number(profile?.daily_calories) || 0) ||
+          healthResult.dailyDistance !== (Number(profile?.daily_distance) || 0);
+        if (stepsChanged) {
+          supabase
+            .from('profiles')
+            .update({
+              daily_steps: liveSteps,
+              daily_calories: resolvedDailyCalories,
+              daily_distance: healthResult.dailyDistance,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', user.id)
+            .catch(() => {});
+        }
+      }
+
+      const activeStepsForTarget = profile?.google_fit_connected ? liveSteps : 0;
       const nutritionTargets = calculateNutritionTargets(
         profileWithLatestWeight,
         goalType,
-        measurements || []
+        measurements || [],
+        { todaySteps: activeStepsForTarget }
       );
 
       const hasEliteAccess = Boolean(
@@ -604,11 +617,6 @@ export default function HomeScreen({ navigation }) {
 
       setActivePrograms(accessiblePrograms);
 
-      let liveSteps = profile?.daily_steps || 0;
-      if (profile?.google_fit_connected && healthResult?.connected) {
-        liveSteps = healthResult.totalSteps;
-      }
-
       const serverTodayIntake = sum(nutrition, 'calories');
       const serverWaterIntake = sum(hydration, 'amount_ml');
       const nextTodayIntake = serverTodayIntake + sum(overlay.pendingMealsToday, 'calories');
@@ -620,6 +628,8 @@ export default function HomeScreen({ navigation }) {
         waterIntake: nextWaterIntake,
         waterGoal: nutritionTargets.waterGoalMl,
         calorieGoal: nutritionTargets.calorieGoal,
+        baseCalorieGoal: nutritionTargets.baseCalorieGoal,
+        stepCalories: nutritionTargets.stepCalories,
         goalLabel: nutritionTargets.goalLabel,
         adaptiveAdjustment: nutritionTargets.adaptiveAdjustment,
         todaySteps: liveSteps,
@@ -841,9 +851,25 @@ export default function HomeScreen({ navigation }) {
     };
   }, [fetchUserData]);
 
+  useEffect(() => {
+    const unsubTabPress = navigation.addListener('tabPress', () => {
+      pendingScrollTopRef.current = true;
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      });
+    });
+    return unsubTabPress;
+  }, [navigation]);
+
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
+      if (pendingScrollTopRef.current) {
+        pendingScrollTopRef.current = false;
+        requestAnimationFrame(() => {
+          scrollRef.current?.scrollTo({ y: 0, animated: false });
+        });
+      }
       loadActiveWorkoutDraft().then(setActiveDraft);
       const now = Date.now();
       if (!hasLoadedOnceRef.current || now - lastFetchAtRef.current >= 1500) {
@@ -885,6 +911,7 @@ export default function HomeScreen({ navigation }) {
         </View>
       ) : (
         <ScrollView
+          ref={scrollRef}
           className="flex-1"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ paddingBottom: 0 }}
@@ -966,22 +993,32 @@ export default function HomeScreen({ navigation }) {
           )}
 
           {/* QUICK ACTIONS ROW */}
-          <FadeInView delay={100} trigger={refreshing} ready={!loading} className="px-6 mb-8 flex-row space-x-3">
+          <FadeInView delay={100} trigger={refreshing} ready={!loading} className="px-6 mb-7 flex-row" style={{ gap: 10 }}>
             <TouchableOpacity activeOpacity={0.85}
               onPress={() => navigation.navigate('WorkoutPlayer', { mode: 'standard', workoutName: 'New Session' })}
-              className="flex-1 bg-[#FF5722] py-5 px-3 rounded-[28px] flex-row items-center justify-center shadow-xl shadow-orange-500/30"
+              className="flex-1 bg-[#FF5722] py-4 px-3 rounded-[24px] flex-row items-center justify-center shadow-xl shadow-orange-500/30"
             >
-              <Play color="white" size={16} fill="white" />
-              <Text className="text-white font-black text-[11px] uppercase tracking-wider ml-2" numberOfLines={1}>
+              <Play color="white" size={14} fill="white" />
+              <Text
+                className="text-white font-black text-[11px] uppercase tracking-wide ml-1.5"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Start Workout
               </Text>
             </TouchableOpacity>
             <TouchableOpacity activeOpacity={0.85} 
               onPress={() => navigation.navigate('Trainers')}
-              className="flex-1 bg-white border border-gray-100 py-5 px-3 rounded-[28px] flex-row items-center justify-center shadow-sm shadow-gray-200"
+              className="flex-1 bg-white border border-gray-200 py-4 px-3 rounded-[24px] flex-row items-center justify-center shadow-sm shadow-gray-200"
             >
-              <Users color="#111" size={16} />
-              <Text className="text-gray-900 font-black text-[11px] uppercase tracking-wider ml-2" numberOfLines={1}>
+              <Users color="#111" size={14} />
+              <Text
+                className="text-gray-900 font-black text-[11px] uppercase tracking-wide ml-1.5"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}
+              >
                 Find Trainer
               </Text>
             </TouchableOpacity>
@@ -991,7 +1028,7 @@ export default function HomeScreen({ navigation }) {
           <FadeInView delay={150} trigger={refreshing} ready={!loading} className="px-6 mb-8">
             <Animated.View
               style={{ transform: [{ scale: celebrationAnim }] }}
-              className="bg-[#1A1C1E] rounded-[36px] p-8 shadow-2xl shadow-black/20 relative overflow-hidden"
+              className="bg-[#1A1C1E] rounded-[32px] p-6 shadow-2xl shadow-black/20 relative overflow-hidden"
             >
               {stats.todayIntake >= stats.calorieGoal && (
                 <View className="absolute -top-10 -right-10 opacity-20">
@@ -999,65 +1036,62 @@ export default function HomeScreen({ navigation }) {
                 </View>
               )}
               <View
-                style={{ backgroundColor: 'rgba(255, 87, 34, 0.08)' }}
+                style={{ backgroundColor: 'rgba(255, 87, 34, 0.1)' }}
                 className="absolute -top-20 -right-20 w-64 h-64 rounded-full"
               />
 
-              <View className="flex-row items-center justify-between mb-6">
-                <View className="flex-row items-center flex-1 pr-3">
-                  <View className="bg-[#FF5722] w-10 h-10 rounded-[18px] items-center justify-center shadow-xl shadow-orange-500/30 mr-3">
+              <View className="flex-row items-center justify-between mb-4">
+                <View className="flex-row items-center flex-1">
+                  <View className="bg-[#FF5722] w-10 h-10 rounded-[16px] items-center justify-center shadow-xl shadow-orange-500/30 mr-3 shrink-0">
                     <Flame color="white" size={20} />
                   </View>
-                  <View className="flex-1 pr-2">
-                    <Text className="text-white font-black text-[13px] uppercase tracking-[3px]">ENERGY</Text>
+                  <View className="flex-1">
                     <Text
-                      className="text-[#FF5722] font-black text-[10px] uppercase tracking-wider mt-0.5"
-                      numberOfLines={2}
+                      className="text-white font-black text-sm uppercase tracking-[2px]"
+                      numberOfLines={1}
+                    >
+                      ENERGY
+                    </Text>
+                    <Text
+                      className="text-[#FF784E] font-extrabold text-[11px] uppercase tracking-wide mt-0.5"
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.85}
                     >
                       {stats.goalLabel}
                     </Text>
                   </View>
                 </View>
-                <View className="flex-row items-center space-x-3">
-                  <TouchableOpacity activeOpacity={0.85}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                      setShowWaterModal(true);
-                    }}
-                    className="bg-blue-500/10 p-2.5 rounded-xl border border-blue-500/20"
-                  >
-                    <Droplet color="#3B82F6" size={18} fill="#3B82F6" />
-                  </TouchableOpacity>
-                  <TouchableOpacity activeOpacity={0.85} 
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                      setShowFoodModal(true);
-                    }}
-                    className="bg-[#FF5722]/10 p-2.5 rounded-xl border border-[#FF5722]/20"
-                  >
-                    <Plus color="#FF5722" size={18} strokeWidth={3} />
-                  </TouchableOpacity>
-                </View>
               </View>
 
-              <View className="flex-row items-end mb-5">
-                <Text className="text-white text-5xl font-black tracking-tighter">
+              <View className="flex-row items-baseline mb-4">
+                <Text
+                  className="text-white text-5xl font-black tracking-tighter"
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
                   <AnimatedCounter value={stats.todayIntake} delay={400} />
                 </Text>
-                <Text className="text-white/25 text-lg font-bold ml-3 mb-1 tracking-widest uppercase">
+                <Text
+                  style={{ color: '#CBD5E1' }}
+                  className="text-base font-extrabold ml-2.5 tracking-wide uppercase"
+                  numberOfLines={1}
+                >
                   / {stats.calorieGoal} kcal
                 </Text>
               </View>
 
               <View
-                className="h-[3px] bg-white/5 rounded-full overflow-hidden"
+                style={{ backgroundColor: 'rgba(255, 255, 255, 0.16)' }}
+                className="h-2 rounded-full overflow-hidden"
                 onLayout={(e) => {
                   const w = e.nativeEvent.layout.width;
                   if (w > 0 && w !== calorieBarWidth) setCalorieBarWidth(w);
                 }}
               >
                 <Animated.View
-                  className="h-full w-full bg-orange-500 rounded-full"
+                  className="h-full w-full bg-[#FF5722] rounded-full"
                   style={{
                     transform: [
                       {
@@ -1075,27 +1109,84 @@ export default function HomeScreen({ navigation }) {
                 />
               </View>
 
-              <View className="mt-4 flex-row items-center justify-between">
+              <View className="mt-3.5 flex-row items-center justify-between flex-wrap" style={{ rowGap: 6 }}>
                 <View className="flex-row items-center flex-1 pr-2">
                   <View
                     className={`w-2 h-2 rounded-full mr-2 shrink-0 ${
-                      calorieProgress >= 100 ? 'bg-green-500' : 'bg-orange-500/50'
+                      calorieProgress >= 100 ? 'bg-green-400' : 'bg-[#FF5722]'
                     }`}
                   />
-                  <Text className="text-white/40 font-bold text-[10px] uppercase tracking-wider flex-1" numberOfLines={1}>
+                  <Text
+                    style={{ color: '#E2E8F0' }}
+                    className="font-bold text-[11px] uppercase tracking-wide flex-1"
+                    numberOfLines={2}
+                  >
                     {calorieProgress >= 100
                       ? 'Goal Reached!'
                       : `${Math.max(0, Math.round(stats.calorieGoal - stats.todayIntake))} kcal left`}
+                    {stats.stepCalories > 0 ? ` • +${stats.stepCalories} steps` : ''}
                     {stats.todayCalories > 0 ? ` • ${stats.todayCalories} burned` : ''}
                   </Text>
                 </View>
 
                 <View className="flex-row items-center shrink-0">
-                  <Droplet color="#3B82F6" size={10} fill="#3B82F6" />
-                  <Text className="text-blue-400 font-black text-[10px] ml-1.5 uppercase tracking-wider" numberOfLines={1}>
+                  <Droplet color="#60A5FA" size={12} fill="#60A5FA" />
+                  <Text
+                    style={{ color: '#7DD3FC' }}
+                    className="font-black text-[11px] ml-1.5 uppercase tracking-wide"
+                    numberOfLines={1}
+                  >
                     <AnimatedCounter value={stats.waterIntake} delay={600} /> / {stats.waterGoal}ml
                   </Text>
                 </View>
+              </View>
+
+              {/* CLEARLY LABELED LOG ACTIONS (WATER & FOOD) */}
+              <View className="flex-row mt-5 pt-4 border-t border-white/10" style={{ gap: 10 }}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                    setShowWaterModal(true);
+                  }}
+                  style={{
+                    backgroundColor: 'rgba(59, 130, 246, 0.18)',
+                    borderColor: 'rgba(96, 165, 250, 0.38)',
+                    borderWidth: 1,
+                  }}
+                  className="flex-1 py-3 px-3 rounded-2xl flex-row items-center justify-center"
+                >
+                  <Droplet color="#60A5FA" size={16} fill="#60A5FA" />
+                  <Text
+                    style={{ color: '#BAE6FD' }}
+                    className="font-black text-xs uppercase tracking-wider ml-2"
+                    numberOfLines={1}
+                  >
+                    Log Water
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                    setShowFoodModal(true);
+                  }}
+                  style={{
+                    backgroundColor: 'rgba(255, 87, 34, 0.22)',
+                    borderColor: 'rgba(255, 87, 34, 0.45)',
+                    borderWidth: 1,
+                  }}
+                  className="flex-1 py-3 px-3 rounded-2xl flex-row items-center justify-center"
+                >
+                  <Utensils color="#FF8A65" size={16} />
+                  <Text
+                    style={{ color: '#FFEDD5' }}
+                    className="font-black text-xs uppercase tracking-wider ml-2"
+                    numberOfLines={1}
+                  >
+                    Log Food
+                  </Text>
+                </TouchableOpacity>
               </View>
             </Animated.View>
           </FadeInView>
@@ -1157,21 +1248,32 @@ export default function HomeScreen({ navigation }) {
           {/* STEPS */}
           {stats.healthConnected && (
             <FadeInView delay={300} trigger={refreshing} ready={!loading} className="px-6 mb-8">
-              <View className="bg-white border border-gray-100 rounded-[28px] p-6 flex-row items-center justify-between shadow-lg shadow-gray-200/10">
-                <View className="flex-row items-center">
-                  <View className="bg-green-50 p-3.5 rounded-xl mr-4">
+              <View className="bg-white border border-gray-100 rounded-[28px] p-5 flex-row items-center justify-between shadow-lg shadow-gray-200/10">
+                <View className="flex-row items-center flex-1 pr-3">
+                  <View className="bg-green-50 p-3.5 rounded-xl mr-3.5">
                     <Footprints color="#10B981" size={22} />
                   </View>
-                  <View>
+                  <View className="flex-1">
                     <Text className="text-gray-900 text-2xl font-black tracking-tighter">
                       <AnimatedCounter value={stats.todaySteps} delay={1000} />
                     </Text>
-                    <Text className="text-gray-400 font-black text-[10px] uppercase tracking-[2.5px] mt-0.5">
+                    <Text className="text-gray-500 font-black text-[10px] uppercase tracking-[2px] mt-0.5">
                       Steps Today
                     </Text>
                   </View>
                 </View>
-                <Activity color="#10B981" size={24} />
+                {stats.stepCalories > 0 ? (
+                  <View className="bg-green-50 border border-green-100 px-3 py-2 rounded-2xl items-end shrink-0">
+                    <Text className="text-green-700 font-black text-xs">
+                      +{stats.stepCalories} kcal
+                    </Text>
+                    <Text className="text-green-600 font-bold text-[9px] uppercase tracking-wider">
+                      Added to goal
+                    </Text>
+                  </View>
+                ) : (
+                  <Activity color="#10B981" size={24} />
+                )}
               </View>
             </FadeInView>
           )}

@@ -40,11 +40,14 @@ export default function MainTabs() {
         tabBarActiveTintColor: '#FF5722',
         tabBarInactiveTintColor: '#94A3B8',
         tabBarShowLabel: true,
+        tabBarItemStyle: {
+          paddingHorizontal: 0,
+        },
         tabBarLabelStyle: {
-          fontSize: 10,
+          fontSize: 9.5,
           fontWeight: '900',
           textTransform: 'uppercase',
-          letterSpacing: 1.2,
+          letterSpacing: 0.3,
           marginBottom: Platform.OS === 'ios' ? 0 : 10,
         },
         tabBarStyle: {

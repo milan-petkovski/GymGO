@@ -8,6 +8,7 @@ import {
   calculateMuscleRecovery,
   calculateStreak,
   calculateNutritionTargets,
+  estimateStepCalories,
   generateSmartRoutine,
   MUSCLE_GROUPS,
 } from '../services/smartEngine.js';
@@ -165,8 +166,29 @@ test('calculateNutritionTargets computes Mifflin-St Jeor TDEE, macro splits, and
     []
   );
   assert.ok(res.calorieGoal >= 2500 && res.calorieGoal <= 3600);
+  assert.equal(res.stepCalories, 0);
+  assert.equal(res.baseCalorieGoal, res.calorieGoal);
   assert.ok(res.macroGoals.protein >= 140);
   assert.ok(res.waterGoalMl >= 2500);
+
+  const stepBurn = estimateStepCalories(5000, 70);
+  assert.equal(stepBurn, 200);
+  assert.equal(estimateStepCalories(0, 70), 0);
+
+  const withSteps = calculateNutritionTargets(
+    {
+      gender: 'male',
+      weight_kg: 82,
+      height_cm: 182,
+      date_of_birth: '2004-05-15',
+      activity_level: 'moderate',
+    },
+    'muscle_gain',
+    [],
+    { todaySteps: 6000 }
+  );
+  assert.ok(withSteps.stepCalories > 200);
+  assert.equal(withSteps.calorieGoal, withSteps.baseCalorieGoal + withSteps.stepCalories);
 });
 
 test('foodDatabase has 566+ verified items, bilingual search (SR/EN), and custom meal estimation', () => {

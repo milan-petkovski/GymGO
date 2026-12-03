@@ -8,7 +8,6 @@ import {
   Animated,
   ActivityIndicator,
   Modal,
-  Linking,
   TextInput,
   RefreshControl,
   Easing,
@@ -20,10 +19,10 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTopInset } from '../components/OfflineBanner';
 import MainHeader from '../components/MainHeader';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import { triggerTabLoadHaptic, triggerRefreshHaptic } from '../utils/haptics';
 import { safeOpenUrl } from '../utils/linking';
 import { LineChart, BarChart } from 'react-native-chart-kit';
@@ -45,7 +44,6 @@ import {
   User,
   Users,
   Play,
-  Music,
   ShieldAlert,
   Trash2,
   Camera,
@@ -60,13 +58,8 @@ import {
   ChevronDown,
 } from 'lucide-react-native';
 import {
-  aggregateRecord,
-  getGrantedPermissions,
-  getSdkStatus,
-  initialize,
+  fetchTodayHealthConnectMetrics,
   openHealthConnectSettings,
-  requestPermission,
-  SdkAvailabilityStatus,
 } from '../services/healthConnectSafe';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
 import AdBanner from '../components/AdBanner';
@@ -76,6 +69,7 @@ import {
   computePerformanceAnalytics,
   calculateMuscleRecovery,
   calculateStreak,
+  estimateStepCalories,
 } from '../services/smartEngine';
 import {
   DEFAULT_SMART_NOTIFICATION_PREFS,
@@ -215,6 +209,8 @@ export default function ProfileScreen({ navigation }) {
   const insets = useSafeAreaInsets();
   const topInset = useTopInset();
   const scrollRef = useRef(null);
+  const pendingScrollTopRef = useRef(false);
+  useScrollToTop(scrollRef);
   const hasLoadedOnce = useRef(false);
   const isFocusedRef = useRef(false);
   const lastFetchAtRef = useRef(0);
@@ -336,9 +332,14 @@ export default function ProfileScreen({ navigation }) {
         });
 
         if (patchedProfile?.google_fit_connected) {
+          const savedSteps = Number(patchedProfile?.daily_steps) || 0;
+          const savedCals = Number(patchedProfile?.daily_calories) || 0;
           setHealthConnectData({
-            daily_steps: Number(patchedProfile?.daily_steps) || 0,
-            daily_calories: Number(patchedProfile?.daily_calories) || 0,
+            daily_steps: savedSteps,
+            daily_calories:
+              savedCals > 0
+                ? savedCals
+                : estimateStepCalories(savedSteps, patchedProfile?.weight_kg),
             daily_distance: Number(patchedProfile?.daily_distance) || 0,
           });
         }
@@ -580,75 +581,25 @@ export default function ProfileScreen({ navigation }) {
   }, [fetchProfile]);
 
   const fetchHealthConnectMetrics = async (promptForPermission = false) => {
-    if (Platform.OS !== 'android') {
+    const res = await fetchTodayHealthConnectMetrics({ promptForPermission });
+    if (!res) return null;
+    if (res.unavailable) {
       setHealthConnectAvailable(false);
-      return null;
+      return { unavailable: true, needsUpdate: Boolean(res.needsUpdate) };
     }
-
-    try {
-      const sdkStatus = await getSdkStatus();
-      if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE) {
-        setHealthConnectAvailable(false);
-        return {
-          unavailable: true,
-          needsUpdate:
-            sdkStatus === SdkAvailabilityStatus.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED,
-        };
-      }
-
-      const isInitialized = await initialize();
-      if (!isInitialized) {
-        setHealthConnectAvailable(false);
-        return { unavailable: true };
-      }
-
-      let grantedPermissions = [];
-      if (promptForPermission) {
-        grantedPermissions = await requestPermission([
-          { accessType: 'read', recordType: 'Steps' },
-          { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
-          { accessType: 'read', recordType: 'Distance' },
-        ]);
-        if (!Array.isArray(grantedPermissions) || grantedPermissions.length === 0) {
-          return { permissionDenied: true };
-        }
-      } else {
-        grantedPermissions = await getGrantedPermissions();
-        if (!Array.isArray(grantedPermissions) || grantedPermissions.length === 0) {
-          return null;
-        }
-      }
-
-      const startTime = new Date();
-      startTime.setHours(0, 0, 0, 0);
-      const endTime = new Date();
-      endTime.setHours(23, 59, 59, 999);
-
-      const timeRangeFilter = {
-        operator: 'between',
-        startTime: startTime.toISOString(),
-        endTime: endTime.toISOString(),
-      };
-
-      const [stepsRes, caloriesRes, distanceRes] = await Promise.allSettled([
-        aggregateRecord({ recordType: 'Steps', timeRangeFilter }),
-        aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter }),
-        aggregateRecord({ recordType: 'Distance', timeRangeFilter }),
-      ]);
-
-      const stepsResult = stepsRes.status === 'fulfilled' ? stepsRes.value : {};
-      const caloriesResult = caloriesRes.status === 'fulfilled' ? caloriesRes.value : {};
-      const distanceResult = distanceRes.status === 'fulfilled' ? distanceRes.value : {};
-
-      setHealthConnectAvailable(true);
-      return {
-        daily_steps: stepsResult?.COUNT_TOTAL || 0,
-        daily_calories: Math.round(caloriesResult?.ACTIVE_CALORIES_TOTAL?.inKilocalories || 0),
-        daily_distance: Number((distanceResult?.DISTANCE?.inKilometers || 0).toFixed(2)),
-      };
-    } catch (error) {
-      return null;
+    if (res.permissionDenied) {
+      return { permissionDenied: true };
     }
+    setHealthConnectAvailable(true);
+    const resolvedCalories =
+      res.daily_calories > 0
+        ? res.daily_calories
+        : estimateStepCalories(res.daily_steps, profile?.weight_kg);
+    return {
+      daily_steps: res.daily_steps,
+      daily_calories: resolvedCalories,
+      daily_distance: res.daily_distance,
+    };
   };
 
   const syncHealthConnectData = async (promptForPermission = false) => {
@@ -837,17 +788,36 @@ export default function ProfileScreen({ navigation }) {
     }
   }, [profile?.google_fit_connected]);
 
+  useEffect(() => {
+    const unsubTabPress = navigation.addListener('tabPress', () => {
+      pendingScrollTopRef.current = true;
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      });
+    });
+    return unsubTabPress;
+  }, [navigation]);
+
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
+      if (pendingScrollTopRef.current) {
+        pendingScrollTopRef.current = false;
+        requestAnimationFrame(() => {
+          scrollRef.current?.scrollTo({ y: 0, animated: false });
+        });
+      }
       const now = Date.now();
       if (!hasLoadedOnce.current || now - lastFetchAtRef.current >= 1500) {
         fetchProfile(hasLoadedOnce.current);
       }
+      if (profile?.google_fit_connected) {
+        syncHealthConnectData(false).catch(() => {});
+      }
       return () => {
         isFocusedRef.current = false;
       };
-    }, [fetchProfile])
+    }, [fetchProfile, profile?.google_fit_connected])
   );
 
   const onRefresh = async () => {

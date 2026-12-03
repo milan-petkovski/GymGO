@@ -38,6 +38,8 @@ import {
   BookmarkCheck,
   CheckCircle2,
   Pause,
+  Pencil,
+  ChevronDown,
 } from 'lucide-react-native';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
 import {
@@ -45,6 +47,7 @@ import {
   parse,
   differenceInMinutes,
   subHours,
+  subMinutes,
   addMinutes,
   isValid,
   startOfDay,
@@ -82,6 +85,183 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 
 function isValidUuid(val) {
   return typeof val === 'string' && UUID_REGEX.test(val.trim());
+}
+
+const QUICK_DURATION_OPTIONS = [15, 30, 45, 60, 75, 90];
+const HOURS_24 = Array.from({ length: 24 }, (_, i) => i);
+const MINUTES_60 = Array.from({ length: 60 }, (_, i) => i);
+const TIME_PICKER_ITEM_HEIGHT = 44;
+
+function TimeSelectModal({ visible, title, value, onClose, onConfirm }) {
+  const insets = useSafeAreaInsets();
+  const hourListRef = useRef(null);
+  const minuteListRef = useRef(null);
+
+  const parsed = useMemo(() => {
+    const parts = String(value || '12:00').split(':');
+    const h = Math.max(0, Math.min(23, parseInt(parts[0], 10) || 0));
+    const m = Math.max(0, Math.min(59, parseInt(parts[1], 10) || 0));
+    return { h, m };
+  }, [value]);
+
+  const [hour, setHour] = useState(parsed.h);
+  const [minute, setMinute] = useState(parsed.m);
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    setHour(parsed.h);
+    setMinute(parsed.m);
+    const timer = setTimeout(() => {
+      hourListRef.current?.scrollToOffset({
+        offset: Math.max(0, (parsed.h - 1.5) * TIME_PICKER_ITEM_HEIGHT),
+        animated: false,
+      });
+      minuteListRef.current?.scrollToOffset({
+        offset: Math.max(0, (parsed.m - 1.5) * TIME_PICKER_ITEM_HEIGHT),
+        animated: false,
+      });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [visible, parsed.h, parsed.m]);
+
+  const getItemLayout = (_, index) => ({
+    length: TIME_PICKER_ITEM_HEIGHT,
+    offset: TIME_PICKER_ITEM_HEIGHT * index,
+    index,
+  });
+
+  const formatted = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <View style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }} className="flex-1 justify-end">
+        <View
+          style={{ paddingBottom: Math.max(insets.bottom, 16) + 12 }}
+          className="bg-white rounded-t-[36px] px-5 pt-6"
+        >
+          <View className="flex-row items-center justify-between mb-3">
+            <View className="flex-1 pr-3">
+              <Text className="text-xl font-black text-gray-900">{title || 'Select Time'}</Text>
+              <Text className="text-gray-500 text-xs font-semibold mt-0.5">
+                Choose hour and minute (24h format)
+              </Text>
+            </View>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={onClose}
+              className="bg-gray-100 p-2.5 rounded-full"
+            >
+              <X color="#64748B" size={18} />
+            </TouchableOpacity>
+          </View>
+
+          <View className="bg-orange-50 border border-orange-100 rounded-2xl py-2.5 px-4 mb-4 items-center">
+            <Text className="text-[#FF5722] font-black text-2xl tracking-widest">
+              {formatted}
+            </Text>
+          </View>
+
+          <View className="flex-row" style={{ gap: 10, height: 220 }}>
+            <View className="flex-1 bg-gray-50 rounded-2xl border border-gray-100 overflow-hidden">
+              <View className="bg-gray-100 py-2 items-center">
+                <Text className="text-gray-600 font-black text-[10px] uppercase tracking-widest">
+                  Hour
+                </Text>
+              </View>
+              <FlatList
+                ref={hourListRef}
+                data={HOURS_24}
+                keyExtractor={(item) => `hr-${item}`}
+                getItemLayout={getItemLayout}
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={24}
+                renderItem={({ item }) => {
+                  const active = item === hour;
+                  return (
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setHour(item);
+                      }}
+                      style={{ height: TIME_PICKER_ITEM_HEIGHT }}
+                      className={`items-center justify-center ${active ? 'bg-[#FF5722]' : ''}`}
+                    >
+                      <Text
+                        className={`font-black text-base ${
+                          active ? 'text-white' : 'text-gray-700'
+                        }`}
+                      >
+                        {String(item).padStart(2, '0')}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </View>
+
+            <View className="flex-1 bg-gray-50 rounded-2xl border border-gray-100 overflow-hidden">
+              <View className="bg-gray-100 py-2 items-center">
+                <Text className="text-gray-600 font-black text-[10px] uppercase tracking-widest">
+                  Minute
+                </Text>
+              </View>
+              <FlatList
+                ref={minuteListRef}
+                data={MINUTES_60}
+                keyExtractor={(item) => `min-${item}`}
+                getItemLayout={getItemLayout}
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={60}
+                renderItem={({ item }) => {
+                  const active = item === minute;
+                  return (
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setMinute(item);
+                      }}
+                      style={{ height: TIME_PICKER_ITEM_HEIGHT }}
+                      className={`items-center justify-center ${active ? 'bg-[#FF5722]' : ''}`}
+                    >
+                      <Text
+                        className={`font-black text-base ${
+                          active ? 'text-white' : 'text-gray-700'
+                        }`}
+                      >
+                        {String(item).padStart(2, '0')}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </View>
+          </View>
+
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              onConfirm(formatted);
+            }}
+            className="bg-[#FF5722] py-4 rounded-[24px] items-center justify-center mt-5 shadow-lg shadow-orange-500/30"
+          >
+            <Text className="text-white font-black text-base uppercase tracking-wider">
+              Set Time ({formatted})
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
 }
 
 const MUSCLE_FILTERS = [
@@ -416,6 +596,8 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   const resolvedTemplateId = templateId || workoutId || null;
 
   const [activeWorkoutTitle, setActiveWorkoutTitle] = useState(workoutName || 'New Session');
+  const [isEditingTitle, setIsEditingTitle] = useState(false);
+  const titleInputRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sessionExercises, setSessionExercises] = useState([]);
@@ -440,6 +622,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
   // SESSION INFO
   const [startTime, setStartTime] = useState(format(subHours(new Date(), 1), 'HH:mm'));
   const [endTime, setEndTime] = useState(format(new Date(), 'HH:mm'));
+  const [activeTimePicker, setActiveTimePicker] = useState(null); // null | 'start' | 'end'
   const [workoutDate, setWorkoutDate] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [sessionNotes, setSessionNotes] = useState('');
@@ -1831,9 +2014,60 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       >
         {/* GLOBAL HEADER */}
         <FadeInView delay={50} className="mb-6">
-          <Text className="text-4xl font-black text-gray-900">
-            {activeWorkoutTitle}
-          </Text>
+          {isEditingTitle ? (
+            <View className="flex-row items-center bg-gray-50 border border-orange-300 rounded-2xl px-4 py-2">
+              <TextInput
+                ref={titleInputRef}
+                value={activeWorkoutTitle}
+                onChangeText={setActiveWorkoutTitle}
+                placeholder="Workout name"
+                placeholderTextColor="#9CA3AF"
+                maxLength={60}
+                autoFocus
+                selectTextOnFocus
+                returnKeyType="done"
+                onSubmitEditing={() => {
+                  setActiveWorkoutTitle((prev) => prev.trim() || workoutName || 'New Workout');
+                  setIsEditingTitle(false);
+                }}
+                onBlur={() => {
+                  setActiveWorkoutTitle((prev) => prev.trim() || workoutName || 'New Workout');
+                  setIsEditingTitle(false);
+                }}
+                className="flex-1 text-2xl font-black text-gray-900 p-0"
+              />
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setActiveWorkoutTitle((prev) => prev.trim() || workoutName || 'New Workout');
+                  setIsEditingTitle(false);
+                }}
+                className="bg-[#FF5722] p-2 rounded-xl ml-2"
+              >
+                <Check color="white" size={16} strokeWidth={3} />
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                setIsEditingTitle(true);
+              }}
+              className="flex-row items-center"
+            >
+              <Text
+                className="text-4xl font-black text-gray-900 shrink"
+                numberOfLines={2}
+              >
+                {activeWorkoutTitle}
+              </Text>
+              <View className="bg-gray-100 p-2 rounded-xl ml-2.5 shrink-0">
+                <Pencil color="#6B7280" size={16} />
+              </View>
+            </TouchableOpacity>
+          )}
         </FadeInView>
 
         {/* 1. TOP STATS */}
@@ -1889,43 +2123,95 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
 
             <View className="h-[1px] bg-gray-100 w-full mb-5" />
 
-            <View className="flex-row items-center justify-between">
-              <View className="flex-1 items-center">
-                <Text className="text-gray-400 font-black text-[8px] uppercase tracking-widest mb-2">
+            <View className="flex-row items-center justify-between" style={{ gap: 10 }}>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setActiveTimePicker('start');
+                }}
+                className="flex-1 bg-white border border-gray-200 rounded-2xl py-3.5 px-3 items-center shadow-sm"
+              >
+                <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest mb-1.5">
                   Start Time
                 </Text>
-                <TextInput
-                  className="text-gray-900 text-3xl font-black p-0 text-center"
-                  value={startTime}
-                  onChangeText={setStartTime}
-                  placeholder="HH:mm"
-                  maxLength={5}
-                  keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'default'}
-                />
-              </View>
-              <View className="px-4">
-                <ArrowRight color="#D1D5DB" size={20} />
-              </View>
-              <View className="flex-1 items-center">
-                <Text className="text-gray-400 font-black text-[8px] uppercase tracking-widest mb-2">
+                <View className="flex-row items-center">
+                  <Text className="text-gray-900 text-2xl font-black mr-1">{startTime}</Text>
+                  <ChevronDown color="#9CA3AF" size={16} />
+                </View>
+              </TouchableOpacity>
+
+              <ArrowRight color="#CBD5E1" size={18} />
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setActiveTimePicker('end');
+                }}
+                className="flex-1 bg-white border border-gray-200 rounded-2xl py-3.5 px-3 items-center shadow-sm"
+              >
+                <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest mb-1.5">
                   End Time
                 </Text>
-                <TextInput
-                  className="text-gray-900 text-3xl font-black p-0 text-center"
-                  value={endTime}
-                  onChangeText={(val) => {
-                    hasEditedEndTimeRef.current = true;
-                    setEndTime(val);
-                  }}
-                  placeholder="HH:mm"
-                  maxLength={5}
-                  keyboardType={Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'default'}
-                />
+                <View className="flex-row items-center">
+                  <Text className="text-gray-900 text-2xl font-black mr-1">{endTime}</Text>
+                  <ChevronDown color="#9CA3AF" size={16} />
+                </View>
+              </TouchableOpacity>
+            </View>
+
+            <View className="mt-4">
+              <Text className="text-gray-400 font-black text-[9px] uppercase tracking-widest mb-2.5 text-center">
+                Quick Duration
+              </Text>
+              <View className="flex-row flex-wrap justify-center" style={{ gap: 8 }}>
+                {QUICK_DURATION_OPTIONS.map((mins) => {
+                  const isActive = durationMinutes === mins;
+                  return (
+                    <TouchableOpacity
+                      key={mins}
+                      activeOpacity={0.85}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        const parsedEnd = parseInputTime(endTime) || new Date();
+                        const nextStart = subMinutes(parsedEnd, mins);
+                        setStartTime(format(nextStart, 'HH:mm'));
+                      }}
+                      className={`px-3.5 py-2 rounded-full border ${
+                        isActive
+                          ? 'bg-[#FF5722] border-[#FF5722]'
+                          : 'bg-white border-gray-200'
+                      }`}
+                    >
+                      <Text
+                        className={`font-black text-xs ${
+                          isActive ? 'text-white' : 'text-gray-700'
+                        }`}
+                      >
+                        {mins} min
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
-            <Text className="text-center text-gray-300 font-bold text-[8px] mt-4 uppercase tracking-widest">
-              Use 24h format (e.g. 21:30)
-            </Text>
+
+            <TimeSelectModal
+              visible={activeTimePicker !== null}
+              title={activeTimePicker === 'start' ? 'Select Start Time' : 'Select End Time'}
+              value={activeTimePicker === 'start' ? startTime : endTime}
+              onClose={() => setActiveTimePicker(null)}
+              onConfirm={(picked) => {
+                if (activeTimePicker === 'start') {
+                  setStartTime(picked);
+                } else if (activeTimePicker === 'end') {
+                  hasEditedEndTimeRef.current = true;
+                  setEndTime(picked);
+                }
+                setActiveTimePicker(null);
+              }}
+            />
           </View>
         </FadeInView>
 

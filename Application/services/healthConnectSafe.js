@@ -89,3 +89,88 @@ export async function readRecords(recordType, options) {
   }
   return hc.readRecords(recordType, options);
 }
+
+/**
+ * Unified, deduplicated Health Connect daily metrics reader.
+ * Always uses Android Health Connect aggregateRecord (never raw readRecords sum)
+ * so overlapping step sources (Samsung Health, Google Fit, phone sensor) are never double-counted.
+ */
+export async function fetchTodayHealthConnectMetrics({ promptForPermission = false } = {}) {
+  if (Platform.OS !== 'android') {
+    return { unavailable: true, connected: false };
+  }
+
+  try {
+    const sdkStatus = await getSdkStatus();
+    if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE) {
+      return {
+        unavailable: true,
+        connected: false,
+        needsUpdate:
+          sdkStatus === SdkAvailabilityStatus.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED,
+      };
+    }
+
+    const isInitialized = await initialize();
+    if (!isInitialized) {
+      return { unavailable: true, connected: false };
+    }
+
+    let grantedPermissions = [];
+    if (promptForPermission) {
+      grantedPermissions = await requestPermission([
+        { accessType: 'read', recordType: 'Steps' },
+        { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
+        { accessType: 'read', recordType: 'Distance' },
+      ]);
+      if (!Array.isArray(grantedPermissions) || grantedPermissions.length === 0) {
+        return { permissionDenied: true, connected: false };
+      }
+    } else {
+      grantedPermissions = await getGrantedPermissions();
+      const hasStepsPerm =
+        Array.isArray(grantedPermissions) &&
+        grantedPermissions.some((p) => p?.recordType === 'Steps' && p?.accessType === 'read');
+      if (!hasStepsPerm) {
+        return { permissionDenied: true, connected: false };
+      }
+    }
+
+    const now = new Date();
+    const startTime = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    const timeRangeFilter = {
+      operator: 'between',
+      startTime: startTime.toISOString(),
+      endTime: now.toISOString(),
+    };
+
+    const [stepsRes, caloriesRes, distanceRes] = await Promise.allSettled([
+      aggregateRecord({ recordType: 'Steps', timeRangeFilter }),
+      aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter }),
+      aggregateRecord({ recordType: 'Distance', timeRangeFilter }),
+    ]);
+
+    const stepsResult = stepsRes.status === 'fulfilled' ? stepsRes.value : {};
+    const caloriesResult = caloriesRes.status === 'fulfilled' ? caloriesRes.value : {};
+    const distanceResult = distanceRes.status === 'fulfilled' ? distanceRes.value : {};
+
+    const daily_steps = Math.max(0, Math.round(Number(stepsResult?.COUNT_TOTAL) || 0));
+    const daily_calories = Math.max(
+      0,
+      Math.round(Number(caloriesResult?.ACTIVE_CALORIES_TOTAL?.inKilocalories) || 0)
+    );
+    const daily_distance = Math.max(
+      0,
+      Number((Number(distanceResult?.DISTANCE?.inKilometers) || 0).toFixed(2))
+    );
+
+    return {
+      connected: true,
+      daily_steps,
+      daily_calories,
+      daily_distance,
+    };
+  } catch {
+    return null;
+  }
+}

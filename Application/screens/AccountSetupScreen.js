@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,8 @@ import {
   ActivityIndicator,
   Animated,
   ScrollView,
+  FlatList,
+  Modal,
   Easing,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -33,20 +35,287 @@ import {
   Flame,
   Trophy,
   Footprints,
+  X,
 } from 'lucide-react-native';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
-import DateTimePicker from '@react-native-community/datetimepicker';
-import {
-  aggregateRecord,
-  getSdkStatus,
-  initialize,
-  requestPermission,
-  SdkAvailabilityStatus,
-} from '../services/healthConnectSafe';
+import { fetchTodayHealthConnectMetrics } from '../services/healthConnectSafe';
+import { estimateStepCalories } from '../services/smartEngine';
 import * as Haptics from 'expo-haptics';
 import { useOnboardingStore } from '../store/useOnboardingStore';
 import { isNetworkError, useNetworkStore, checkConnectivityNow } from '../services/networkService';
 import { trackAppEvent } from '../services/analyticsService';
+
+const MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const BIRTH_YEARS = (() => {
+  const maxYear = new Date().getFullYear() - 12;
+  const minYear = 1930;
+  const list = [];
+  for (let y = maxYear; y >= minYear; y -= 1) {
+    list.push(y);
+  }
+  return list;
+})();
+
+const PICKER_ITEM_HEIGHT = 44;
+
+function BirthDatePickerModal({ visible, value, onClose, onConfirm }) {
+  const insets = useSafeAreaInsets();
+  const dayListRef = useRef(null);
+  const monthListRef = useRef(null);
+  const yearListRef = useRef(null);
+
+  const initialDate =
+    value instanceof Date && !Number.isNaN(value.getTime())
+      ? value
+      : new Date(1995, 0, 15);
+
+  const [selectedYear, setSelectedYear] = useState(initialDate.getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState(initialDate.getMonth());
+  const [selectedDay, setSelectedDay] = useState(initialDate.getDate());
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    const base =
+      value instanceof Date && !Number.isNaN(value.getTime())
+        ? value
+        : new Date(1995, 0, 15);
+    const y = base.getFullYear();
+    const m = base.getMonth();
+    const d = base.getDate();
+    setSelectedYear(y);
+    setSelectedMonth(m);
+    setSelectedDay(d);
+
+    const timer = setTimeout(() => {
+      const dayIdx = Math.max(0, d - 1);
+      const monthIdx = Math.max(0, m);
+      const yearIdx = Math.max(0, BIRTH_YEARS.indexOf(y));
+      dayListRef.current?.scrollToOffset({
+        offset: Math.max(0, (dayIdx - 1.5) * PICKER_ITEM_HEIGHT),
+        animated: false,
+      });
+      monthListRef.current?.scrollToOffset({
+        offset: Math.max(0, (monthIdx - 1.5) * PICKER_ITEM_HEIGHT),
+        animated: false,
+      });
+      yearListRef.current?.scrollToOffset({
+        offset: Math.max(0, (yearIdx - 1.5) * PICKER_ITEM_HEIGHT),
+        animated: false,
+      });
+    }, 60);
+
+    return () => clearTimeout(timer);
+  }, [visible, value]);
+
+  const daysInMonth = useMemo(
+    () => new Date(selectedYear, selectedMonth + 1, 0).getDate(),
+    [selectedYear, selectedMonth]
+  );
+
+  useEffect(() => {
+    if (selectedDay > daysInMonth) {
+      setSelectedDay(daysInMonth);
+    }
+  }, [daysInMonth, selectedDay]);
+
+  const daysList = useMemo(
+    () => Array.from({ length: daysInMonth }, (_, i) => i + 1),
+    [daysInMonth]
+  );
+
+  const getItemLayout = (_, index) => ({
+    length: PICKER_ITEM_HEIGHT,
+    offset: PICKER_ITEM_HEIGHT * index,
+    index,
+  });
+
+  const handleSave = () => {
+    const safeDay = Math.min(selectedDay, daysInMonth);
+    const chosen = new Date(selectedYear, selectedMonth, safeDay);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    onConfirm(chosen);
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="slide"
+      onRequestClose={onClose}
+    >
+      <View style={{ backgroundColor: 'rgba(0, 0, 0, 0.55)' }} className="flex-1 justify-end">
+        <View
+          style={{ paddingBottom: Math.max(insets.bottom, 16) + 12 }}
+          className="bg-white rounded-t-[36px] px-5 pt-6"
+        >
+          <View className="flex-row items-center justify-between mb-2">
+            <View className="flex-1 pr-3">
+              <Text className="text-xl font-black text-gray-900">Select Birth Date</Text>
+              <Text className="text-gray-500 text-xs font-semibold mt-0.5">
+                Scroll each column to pick your Day, Month, and Year
+              </Text>
+            </View>
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={onClose}
+              className="bg-gray-100 p-2.5 rounded-full"
+            >
+              <X color="#64748B" size={18} />
+            </TouchableOpacity>
+          </View>
+
+          <View className="bg-orange-50 border border-orange-100 rounded-2xl py-2.5 px-4 mb-4 items-center">
+            <Text className="text-[#FF5722] font-black text-base tracking-wide">
+              {String(Math.min(selectedDay, daysInMonth)).padStart(2, '0')} {MONTH_NAMES[selectedMonth]} {selectedYear}
+            </Text>
+          </View>
+
+          <View className="flex-row" style={{ gap: 8, height: 220 }}>
+            <View className="flex-1 bg-gray-50 rounded-2xl border border-gray-100 overflow-hidden">
+              <View className="bg-gray-100 py-2 items-center">
+                <Text className="text-gray-600 font-black text-[10px] uppercase tracking-widest">
+                  Day
+                </Text>
+              </View>
+              <FlatList
+                ref={dayListRef}
+                data={daysList}
+                keyExtractor={(item) => `d-${item}`}
+                getItemLayout={getItemLayout}
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={31}
+                renderItem={({ item }) => {
+                  const active = item === selectedDay;
+                  return (
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setSelectedDay(item);
+                      }}
+                      style={{ height: PICKER_ITEM_HEIGHT }}
+                      className={`items-center justify-center ${active ? 'bg-[#FF5722]' : ''}`}
+                    >
+                      <Text
+                        className={`font-black text-sm ${
+                          active ? 'text-white' : 'text-gray-700'
+                        }`}
+                      >
+                        {String(item).padStart(2, '0')}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </View>
+
+            <View className="flex-1 bg-gray-50 rounded-2xl border border-gray-100 overflow-hidden">
+              <View className="bg-gray-100 py-2 items-center">
+                <Text className="text-gray-600 font-black text-[10px] uppercase tracking-widest">
+                  Month
+                </Text>
+              </View>
+              <FlatList
+                ref={monthListRef}
+                data={MONTH_NAMES}
+                keyExtractor={(item, idx) => `m-${idx}-${item}`}
+                getItemLayout={getItemLayout}
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={12}
+                renderItem={({ item, index }) => {
+                  const active = index === selectedMonth;
+                  return (
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setSelectedMonth(index);
+                      }}
+                      style={{ height: PICKER_ITEM_HEIGHT }}
+                      className={`items-center justify-center ${active ? 'bg-[#FF5722]' : ''}`}
+                    >
+                      <Text
+                        className={`font-black text-sm ${
+                          active ? 'text-white' : 'text-gray-700'
+                        }`}
+                      >
+                        {item}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </View>
+
+            <View className="flex-[1.2] bg-gray-50 rounded-2xl border border-gray-100 overflow-hidden">
+              <View className="bg-orange-100 py-2 items-center">
+                <Text className="text-[#FF5722] font-black text-[10px] uppercase tracking-widest">
+                  Year
+                </Text>
+              </View>
+              <FlatList
+                ref={yearListRef}
+                data={BIRTH_YEARS}
+                keyExtractor={(item) => `y-${item}`}
+                getItemLayout={getItemLayout}
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={30}
+                renderItem={({ item }) => {
+                  const active = item === selectedYear;
+                  return (
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setSelectedYear(item);
+                      }}
+                      style={{ height: PICKER_ITEM_HEIGHT }}
+                      className={`items-center justify-center ${active ? 'bg-[#FF5722]' : ''}`}
+                    >
+                      <Text
+                        className={`font-black text-sm ${
+                          active ? 'text-white' : 'text-gray-700'
+                        }`}
+                      >
+                        {item}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            </View>
+          </View>
+
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={handleSave}
+            className="bg-[#FF5722] py-4 rounded-[24px] items-center justify-center mt-5 shadow-lg shadow-orange-500/30"
+          >
+            <Text className="text-white font-black text-base uppercase tracking-wider">
+              Confirm Birth Date
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+}
 
 const GOALS = [
   { id: 'muscle_gain', label: 'Muscle Gain', Icon: Dumbbell },
@@ -63,11 +332,16 @@ const ACTIVITY_LEVELS = [
   { id: 'very_active', label: 'Athlete Tier', description: 'Daily high-volume training', Icon: Zap },
 ];
 
-function PremiumFeature({ icon, text }) {
+function PremiumFeature({ icon, title, subtitle }) {
   return (
-    <View className="flex-row items-center bg-gray-50 px-5 py-4 rounded-[24px] border border-gray-100 mb-3">
-      <View className="bg-orange-500/10 p-3 rounded-2xl">{icon}</View>
-      <Text className="text-gray-900 font-bold ml-4 flex-1 text-sm">{text}</Text>
+    <View className="flex-row items-center bg-gray-50 px-4 py-3.5 rounded-[22px] border border-gray-100 mb-2.5">
+      <View className="bg-orange-500/10 p-2.5 rounded-2xl shrink-0">{icon}</View>
+      <View className="ml-3.5 flex-1">
+        <Text className="text-gray-900 font-black text-sm leading-tight">{title}</Text>
+        {subtitle ? (
+          <Text className="text-gray-500 font-medium text-xs mt-0.5 leading-4">{subtitle}</Text>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -208,57 +482,24 @@ export default function AccountSetupScreen({ onComplete }) {
   const handleGoogleFitConnect = async () => {
     try {
       setLoading(true);
-      if (Platform.OS !== 'android') {
+      const metrics = await fetchTodayHealthConnectMetrics({ promptForPermission: true });
+      if (!metrics || metrics.unavailable) {
         setHealthConnectAvailable(false);
         return;
       }
-
-      const sdkStatus = await getSdkStatus();
-      if (sdkStatus !== SdkAvailabilityStatus.SDK_AVAILABLE) {
-        setHealthConnectAvailable(false);
-        return;
-      }
-
-      const isInitialized = await initialize();
-      if (!isInitialized) {
-        setHealthConnectAvailable(false);
-        return;
-      }
-
-      const granted = await requestPermission([
-        { accessType: 'read', recordType: 'Steps' },
-        { accessType: 'read', recordType: 'ActiveCaloriesBurned' },
-        { accessType: 'read', recordType: 'Distance' },
-      ]);
-      if (!Array.isArray(granted) || granted.length === 0) {
+      if (metrics.permissionDenied) {
         showAlert('Health Connect permissions were not granted.', 'error');
         return;
       }
 
-      const startTime = new Date();
-      startTime.setHours(0, 0, 0, 0);
-      const endTime = new Date();
-      endTime.setHours(23, 59, 59, 999);
-
-      const timeRangeFilter = {
-        operator: 'between',
-        startTime: startTime.toISOString(),
-        endTime: endTime.toISOString(),
-      };
-
-      const [stepsRes, caloriesRes, distanceRes] = await Promise.allSettled([
-        aggregateRecord({ recordType: 'Steps', timeRangeFilter }),
-        aggregateRecord({ recordType: 'ActiveCaloriesBurned', timeRangeFilter }),
-        aggregateRecord({ recordType: 'Distance', timeRangeFilter }),
-      ]);
-
-      const stepsResult = stepsRes.status === 'fulfilled' ? stepsRes.value : {};
-      const caloriesResult = caloriesRes.status === 'fulfilled' ? caloriesRes.value : {};
-      const distanceResult = distanceRes.status === 'fulfilled' ? distanceRes.value : {};
-
-      const dailySteps = stepsResult?.COUNT_TOTAL || 0;
-      const dailyCalories = Math.round(caloriesResult?.ACTIVE_CALORIES_TOTAL?.inKilocalories || 0);
-      const dailyDistance = Number((distanceResult?.DISTANCE?.inKilometers || 0).toFixed(2));
+      const rawWeight = parseFloat(String(store.weight || '').replace(',', '.')) || 75;
+      const weightKg = unit === 'metric' ? rawWeight : rawWeight * 0.453592;
+      const dailySteps = metrics.daily_steps || 0;
+      const dailyCalories =
+        metrics.daily_calories > 0
+          ? metrics.daily_calories
+          : estimateStepCalories(dailySteps, weightKg);
+      const dailyDistance = metrics.daily_distance || 0;
 
       const user = await getAuthenticatedUser();
 
@@ -442,7 +683,7 @@ export default function AccountSetupScreen({ onComplete }) {
         )}
 
         {step <= 4 && (
-          <View className="flex-row items-center px-6 mt-6 mb-4">
+          <View className="flex-row items-center px-6 mt-4 mb-3">
             {step > 1 ? (
               <TouchableOpacity activeOpacity={0.85}
                 onPress={handleBack}
@@ -462,112 +703,121 @@ export default function AccountSetupScreen({ onComplete }) {
           </View>
         )}
 
-        <View className="flex-1 px-6">
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={{ flex: 1 }}
-          >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={{ flex: 1 }}
+        >
+          <View className="flex-1 px-6">
             {step === 1 && (
               <Animated.View
                 style={{ flex: 1, opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
               >
-                <Text className="text-3xl font-black text-gray-900">Biometric</Text>
-                <Text className="text-3xl font-black text-[#FF5722] mb-2">Baseline</Text>
-                <Text className="text-gray-400 text-sm font-medium mb-8 leading-5">
-                  Used by the Mifflin-St Jeor and overload formulas to calibrate your targets.
-                </Text>
-
-                <Text className="text-[10px] font-black text-gray-400 mb-3 uppercase tracking-widest ml-1">
-                  Select Gender
-                </Text>
-                <View className="flex-row space-x-4 mb-8">
-                  <TouchableOpacity activeOpacity={0.85}
-                    
-                    className={`flex-1 py-6 rounded-[32px] border-2 items-center justify-center ${
-                      store.gender === 'male'
-                        ? 'border-blue-500 bg-blue-50'
-                        : 'border-gray-100 bg-gray-50'
-                    }`}
-                    onPress={() => store.setGender('male')}
-                  >
-                    <View
-                      className={`w-14 h-14 rounded-full items-center justify-center mb-3 ${
-                        store.gender === 'male'
-                          ? 'bg-blue-500 shadow-lg shadow-blue-500/40'
-                          : 'bg-gray-200'
-                      }`}
-                    >
-                      <User color="white" size={28} />
-                    </View>
-                    <Text
-                      className={`font-black text-xs uppercase tracking-widest ${
-                        store.gender === 'male' ? 'text-blue-500' : 'text-gray-400'
-                      }`}
-                    >
-                      Male
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    className={`flex-1 py-6 rounded-[32px] border-2 items-center justify-center ${
-                      store.gender === 'female'
-                        ? 'border-pink-500 bg-pink-50'
-                        : 'border-gray-100 bg-gray-50'
-                    }`}
-                    onPress={() => store.setGender('female')}
-                  >
-                    <View
-                      className={`w-14 h-14 rounded-full items-center justify-center mb-3 ${
-                        store.gender === 'female'
-                          ? 'bg-pink-500 shadow-lg shadow-pink-500/40'
-                          : 'bg-gray-200'
-                      }`}
-                    >
-                      <UserRound color="white" size={28} />
-                    </View>
-                    <Text
-                      className={`font-black text-xs uppercase tracking-widest ${
-                        store.gender === 'female' ? 'text-pink-500' : 'text-gray-400'
-                      }`}
-                    >
-                      Female
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                <Text className="text-[10px] font-black text-gray-400 mb-3 uppercase tracking-widest ml-1">
-                  Date of Birth
-                </Text>
-                <TouchableOpacity activeOpacity={0.85}
-                  onPress={() => setShowDatePicker(true)}
-                  className="flex-row items-center bg-gray-50 border border-gray-100 rounded-3xl px-6 py-5 mb-2"
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ paddingBottom: 24 }}
                 >
-                  <Calendar size={20} color="#FF5722" />
-                  <Text
-                    className={`flex-1 ml-4 text-base font-black ${
-                      store.dateOfBirth ? 'text-gray-900' : 'text-gray-400'
-                    }`}
-                  >
-                    {store.dateOfBirth
-                      ? new Date(store.dateOfBirth).toLocaleDateString('en-GB')
-                      : 'Select Birth Date'}
+                  <Text className="text-3xl font-black text-gray-900">Biometric</Text>
+                  <Text className="text-3xl font-black text-[#FF5722] mb-2">Baseline</Text>
+                  <Text className="text-gray-500 text-sm font-medium mb-6 leading-5">
+                    Used to calculate your daily calorie, protein, and hydration targets.
                   </Text>
-                  <ChevronRight color="#D1D5DB" size={18} />
-                </TouchableOpacity>
 
-                {showDatePicker && (
-                  <DateTimePicker
-                    value={store.dateOfBirth ? new Date(store.dateOfBirth) : new Date(2000, 0, 1)}
-                    mode="date"
-                    display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-                    onChange={(e, date) => {
-                      setShowDatePicker(false);
-                      if (date) store.setDateOfBirth(date);
-                    }}
-                    maximumDate={new Date()}
-                  />
-                )}
+                  <Text className="text-[10px] font-black text-gray-400 mb-2.5 uppercase tracking-widest ml-1">
+                    Select Gender
+                  </Text>
+                  <View className="flex-row space-x-3 mb-6">
+                    <TouchableOpacity activeOpacity={0.85}
+                      className={`flex-1 py-5 rounded-[28px] border-2 items-center justify-center ${
+                        store.gender === 'male'
+                          ? 'border-blue-500 bg-blue-50'
+                          : 'border-gray-100 bg-gray-50'
+                      }`}
+                      onPress={() => store.setGender('male')}
+                    >
+                      <View
+                        className={`w-12 h-12 rounded-full items-center justify-center mb-2.5 ${
+                          store.gender === 'male'
+                            ? 'bg-blue-500 shadow-lg shadow-blue-500/40'
+                            : 'bg-gray-200'
+                        }`}
+                      >
+                        <User color="white" size={24} />
+                      </View>
+                      <Text
+                        className={`font-black text-xs uppercase tracking-widest ${
+                          store.gender === 'male' ? 'text-blue-500' : 'text-gray-400'
+                        }`}
+                      >
+                        Male
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.85}
+                      className={`flex-1 py-5 rounded-[28px] border-2 items-center justify-center ${
+                        store.gender === 'female'
+                          ? 'border-pink-500 bg-pink-50'
+                          : 'border-gray-100 bg-gray-50'
+                      }`}
+                      onPress={() => store.setGender('female')}
+                    >
+                      <View
+                        className={`w-12 h-12 rounded-full items-center justify-center mb-2.5 ${
+                          store.gender === 'female'
+                            ? 'bg-pink-500 shadow-lg shadow-pink-500/40'
+                            : 'bg-gray-200'
+                        }`}
+                      >
+                        <UserRound color="white" size={24} />
+                      </View>
+                      <Text
+                        className={`font-black text-xs uppercase tracking-widest ${
+                          store.gender === 'female' ? 'text-pink-500' : 'text-gray-400'
+                        }`}
+                      >
+                        Female
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text className="text-[10px] font-black text-gray-400 mb-2.5 uppercase tracking-widest ml-1">
+                    Date of Birth
+                  </Text>
+                  <TouchableOpacity activeOpacity={0.85}
+                    onPress={() => setShowDatePicker(true)}
+                    className="flex-row items-center bg-gray-50 border border-gray-200 rounded-3xl px-5 py-4 mb-2"
+                  >
+                    <View className="bg-orange-50 p-2.5 rounded-xl mr-3.5">
+                      <Calendar size={20} color="#FF5722" />
+                    </View>
+                    <View className="flex-1">
+                      <Text
+                        className={`text-base font-black ${
+                          store.dateOfBirth ? 'text-gray-900' : 'text-gray-400'
+                        }`}
+                      >
+                        {store.dateOfBirth
+                          ? new Date(store.dateOfBirth).toLocaleDateString('en-GB')
+                          : 'Tap to Select Birth Date'}
+                      </Text>
+                      <Text className="text-gray-400 text-[11px] font-semibold mt-0.5">
+                        Choose Day, Month & Year
+                      </Text>
+                    </View>
+                    <ChevronRight color="#9CA3AF" size={18} />
+                  </TouchableOpacity>
+                </ScrollView>
+
+                <BirthDatePickerModal
+                  visible={showDatePicker}
+                  value={store.dateOfBirth ? new Date(store.dateOfBirth) : new Date(1995, 0, 15)}
+                  onClose={() => setShowDatePicker(false)}
+                  onConfirm={(chosenDate) => {
+                    setShowDatePicker(false);
+                    store.setDateOfBirth(chosenDate);
+                  }}
+                />
               </Animated.View>
             )}
 
@@ -575,61 +825,67 @@ export default function AccountSetupScreen({ onComplete }) {
               <Animated.View
                 style={{ flex: 1, opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
               >
-                <View className="flex-row justify-between items-end mb-2">
-                  <View>
-                    <Text className="text-3xl font-black text-gray-900">Body</Text>
-                    <Text className="text-3xl font-black text-[#FF5722]">Metrics</Text>
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ paddingBottom: 24 }}
+                >
+                  <View className="flex-row justify-between items-end mb-2">
+                    <View className="flex-1 pr-2">
+                      <Text className="text-3xl font-black text-gray-900">Body</Text>
+                      <Text className="text-3xl font-black text-[#FF5722]">Metrics</Text>
+                    </View>
+                    <TouchableOpacity activeOpacity={0.85} 
+                      onPress={() => setUnit(unit === 'metric' ? 'imperial' : 'metric')}
+                      className="bg-gray-100 px-3.5 py-2 rounded-full border border-gray-200 shrink-0"
+                    >
+                      <Text className="text-gray-600 font-black text-[10px] uppercase tracking-wider">
+                        Switch to {unit === 'metric' ? 'Imperial' : 'Metric'}
+                      </Text>
+                    </TouchableOpacity>
                   </View>
-                  <TouchableOpacity activeOpacity={0.85} 
-                    onPress={() => setUnit(unit === 'metric' ? 'imperial' : 'metric')}
-                    className="bg-gray-100 px-4 py-2.5 rounded-full border border-gray-200"
-                  >
-                    <Text className="text-gray-600 font-black text-[10px] uppercase tracking-widest">
-                      Switch to {unit === 'metric' ? 'Imperial' : 'Metric'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-                <Text className="text-gray-400 text-sm font-medium mb-8 leading-5">
-                  Powers your daily calorie budget, protein targets, and hydration requirements.
-                </Text>
+                  <Text className="text-gray-500 text-sm font-medium mb-6 leading-5">
+                    Powers your daily calorie budget, protein targets, and hydration requirements.
+                  </Text>
 
-                <View className="space-y-4">
-                  <View>
-                    <Text className="text-[10px] font-black text-gray-400 mb-2 ml-1 uppercase">
-                      Height ({unit === 'metric' ? 'cm' : 'inches'})
-                    </Text>
-                    <View className="flex-row items-center bg-gray-50 border border-gray-100 rounded-[24px] px-6 h-16">
-                      <Ruler size={20} color="#FF5722" />
-                      <TextInput
-                        className="flex-1 ml-4 text-xl font-black text-gray-900"
-                        keyboardType="numeric"
-                        placeholder={unit === 'metric' ? '180' : '71'}
-                        placeholderTextColor="#CBD5E1"
-                        value={store.height}
-                        onChangeText={(v) => store.setMetrics(v, store.weight)}
-                      />
-                      <Text className="text-gray-400 font-bold">{unit === 'metric' ? 'cm' : 'in'}</Text>
+                  <View className="space-y-4">
+                    <View>
+                      <Text className="text-[10px] font-black text-gray-400 mb-2 ml-1 uppercase">
+                        Height ({unit === 'metric' ? 'cm' : 'inches'})
+                      </Text>
+                      <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-[24px] px-5 h-16">
+                        <Ruler size={20} color="#FF5722" />
+                        <TextInput
+                          className="flex-1 ml-4 text-xl font-black text-gray-900"
+                          keyboardType="numeric"
+                          placeholder={unit === 'metric' ? '180' : '71'}
+                          placeholderTextColor="#94A3B8"
+                          value={store.height}
+                          onChangeText={(v) => store.setMetrics(v, store.weight)}
+                        />
+                        <Text className="text-gray-400 font-bold">{unit === 'metric' ? 'cm' : 'in'}</Text>
+                      </View>
+                    </View>
+
+                    <View>
+                      <Text className="text-[10px] font-black text-gray-400 mb-2 ml-1 uppercase">
+                        Weight ({unit === 'metric' ? 'kg' : 'lbs'})
+                      </Text>
+                      <View className="flex-row items-center bg-gray-50 border border-gray-200 rounded-[24px] px-5 h-16">
+                        <Scale size={20} color="#FF5722" />
+                        <TextInput
+                          className="flex-1 ml-4 text-xl font-black text-gray-900"
+                          keyboardType="numeric"
+                          placeholder={unit === 'metric' ? '80' : '176'}
+                          placeholderTextColor="#94A3B8"
+                          value={store.weight}
+                          onChangeText={(v) => store.setMetrics(store.height, v)}
+                        />
+                        <Text className="text-gray-400 font-bold">{unit === 'metric' ? 'kg' : 'lbs'}</Text>
+                      </View>
                     </View>
                   </View>
-
-                  <View>
-                    <Text className="text-[10px] font-black text-gray-400 mb-2 ml-1 uppercase">
-                      Weight ({unit === 'metric' ? 'kg' : 'lbs'})
-                    </Text>
-                    <View className="flex-row items-center bg-gray-50 border border-gray-100 rounded-[24px] px-6 h-16">
-                      <Scale size={20} color="#FF5722" />
-                      <TextInput
-                        className="flex-1 ml-4 text-xl font-black text-gray-900"
-                        keyboardType="numeric"
-                        placeholder={unit === 'metric' ? '80' : '176'}
-                        placeholderTextColor="#CBD5E1"
-                        value={store.weight}
-                        onChangeText={(v) => store.setMetrics(store.height, v)}
-                      />
-                      <Text className="text-gray-400 font-bold">{unit === 'metric' ? 'kg' : 'lbs'}</Text>
-                    </View>
-                  </View>
-                </View>
+                </ScrollView>
               </Animated.View>
             )}
 
@@ -639,8 +895,8 @@ export default function AccountSetupScreen({ onComplete }) {
               >
                 <Text className="text-3xl font-black text-gray-900">Training</Text>
                 <Text className="text-3xl font-black text-[#FF5722] mb-2">Frequency</Text>
-                <ScrollView showsVerticalScrollIndicator={false} className="mt-3">
-                  <View className="space-y-2.5 pb-4">
+                <ScrollView showsVerticalScrollIndicator={false} className="mt-2" contentContainerStyle={{ paddingBottom: 20 }}>
+                  <View className="space-y-2.5">
                     {ACTIVITY_LEVELS.map((level) => {
                       const LevelIcon = level.Icon;
                       const isSelected = store.activityLevel === level.id;
@@ -683,40 +939,48 @@ export default function AccountSetupScreen({ onComplete }) {
               <Animated.View
                 style={{ flex: 1, opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
               >
-                <Text className="text-3xl font-black text-gray-900">Primary</Text>
-                <Text className="text-3xl font-black text-[#FF5722] mb-6">Objective</Text>
-                <View className="flex-row flex-wrap justify-between">
-                  {GOALS.map((g) => {
-                    const GoalIcon = g.Icon;
-                    const isSelected = store.goal === g.id;
-                    return (
-                      <TouchableOpacity activeOpacity={0.85} 
-                        key={g.id}
-                        className={`w-[48%] mb-4 p-6 rounded-[32px] border-2 items-center ${
-                          isSelected
-                            ? 'border-[#FF5722] bg-[#FF5722]/5'
-                            : 'border-gray-100 bg-gray-50'
-                        }`}
-                        onPress={() => store.setGoal(g.id)}
-                      >
-                        <View
-                          className={`p-4 rounded-2xl mb-3 ${
-                            isSelected ? 'bg-[#FF5722]' : 'bg-white border border-gray-100'
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 24 }}
+                >
+                  <Text className="text-3xl font-black text-gray-900">Primary</Text>
+                  <Text className="text-3xl font-black text-[#FF5722] mb-5">Objective</Text>
+                  <View className="flex-row flex-wrap justify-between">
+                    {GOALS.map((g) => {
+                      const GoalIcon = g.Icon;
+                      const isSelected = store.goal === g.id;
+                      return (
+                        <TouchableOpacity activeOpacity={0.85} 
+                          key={g.id}
+                          className={`w-[48%] mb-3.5 px-3 py-5 rounded-[28px] border-2 items-center justify-center ${
+                            isSelected
+                              ? 'border-[#FF5722] bg-[#FF5722]/5'
+                              : 'border-gray-100 bg-gray-50'
                           }`}
+                          onPress={() => store.setGoal(g.id)}
                         >
-                          <GoalIcon color={isSelected ? 'white' : '#64748B'} size={28} />
-                        </View>
-                        <Text
-                          className={`font-black text-center text-xs uppercase tracking-widest ${
-                            isSelected ? 'text-[#FF5722]' : 'text-gray-500'
-                          }`}
-                        >
-                          {g.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
+                          <View
+                            className={`p-3.5 rounded-2xl mb-3 ${
+                              isSelected ? 'bg-[#FF5722]' : 'bg-white border border-gray-100'
+                            }`}
+                          >
+                            <GoalIcon color={isSelected ? 'white' : '#64748B'} size={26} />
+                          </View>
+                          <Text
+                            numberOfLines={2}
+                            adjustsFontSizeToFit
+                            minimumFontScale={0.82}
+                            className={`font-black text-center text-xs uppercase tracking-wide ${
+                              isSelected ? 'text-[#FF5722]' : 'text-gray-600'
+                            }`}
+                          >
+                            {g.label}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
               </Animated.View>
             )}
 
@@ -729,9 +993,9 @@ export default function AccountSetupScreen({ onComplete }) {
                 </Animated.View>
 
                 <View className="mt-10 items-center">
-                  <Text className="text-3xl font-black text-gray-900 text-center">Calibrating</Text>
+                  <Text className="text-3xl font-black text-gray-900 text-center">Building</Text>
                   <Text className="text-4xl font-black text-[#FF5722] text-center mb-4">
-                    Smart Protocol
+                    Your Plan
                   </Text>
 
                   <View className="w-64 h-2 bg-gray-100 rounded-full overflow-hidden mt-4">
@@ -749,7 +1013,7 @@ export default function AccountSetupScreen({ onComplete }) {
                   <View className="flex-row items-center mt-6">
                     <ActivityIndicator size="small" color="#FF5722" />
                     <Text className="text-gray-400 font-bold ml-3 uppercase tracking-widest text-[10px]">
-                      Computing TDEE, macros & split...
+                      Calculating daily calories & workouts...
                     </Text>
                   </View>
                 </View>
@@ -760,47 +1024,64 @@ export default function AccountSetupScreen({ onComplete }) {
               <Animated.View
                 style={{ flex: 1, opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
               >
-                <View className="items-center mb-6 mt-2">
-                  <View className="bg-[#FF5722] p-5 rounded-[30px] shadow-2xl shadow-orange-500/50 mb-4">
-                    <Crown color="white" size={44} strokeWidth={2} />
-                  </View>
-                  <Text className="text-3xl font-black text-gray-900 text-center mb-1 tracking-tight">
-                    GymGo Elite
-                  </Text>
-                  <View className="bg-orange-50 px-3 py-1 rounded-full border border-orange-100">
-                    <Text className="text-[#FF5722] font-black text-[10px] uppercase tracking-widest">
-                      Precision Performance Ecosystem
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingTop: 8, paddingBottom: 12 }}
+                >
+                  <View className="items-center mb-4">
+                    <View className="bg-orange-50 px-3.5 py-1.5 rounded-full border border-orange-200 mb-2.5">
+                      <Text className="text-[#FF5722] font-black text-[10px] uppercase tracking-widest">
+                        Optional Upgrade • Free Plan Included
+                      </Text>
+                    </View>
+                    <View className="bg-[#FF5722] p-3.5 rounded-[22px] shadow-xl shadow-orange-500/30 mb-2.5">
+                      <Crown color="white" size={34} strokeWidth={2} />
+                    </View>
+                    <Text className="text-2xl font-black text-gray-900 text-center mb-1 tracking-tight">
+                      Meet GymGo Elite
+                    </Text>
+                    <Text className="text-gray-500 text-xs font-medium text-center px-3 leading-4">
+                      GymGo is free to use. Upgrade to Elite anytime later if you want extra guidance and zero ads:
                     </Text>
                   </View>
-                </View>
 
-                <View className="space-y-1">
-                  <PremiumFeature
-                    icon={<TrendingUp color="#FF5722" size={20} />}
-                    text="Smart Progressive Overload Engine"
-                  />
-                  <PremiumFeature
-                    icon={<Zap color="#FF5722" size={20} />}
-                    text="Pro Volume, 1RM & Recovery Analytics"
-                  />
-                  <PremiumFeature
-                    icon={<Target color="#FF5722" size={20} />}
-                    text="Adaptive Split & Macro Calibration"
-                  />
-                  <PremiumFeature
-                    icon={<CheckCircle2 color="#FF5722" size={20} />}
-                    text="Unlimited History & Ad-Free Experience"
-                  />
-                </View>
+                  <View>
+                    <PremiumFeature
+                      icon={<TrendingUp color="#FF5722" size={18} />}
+                      title="Automatic Weight & Rep Suggestions"
+                      subtitle="Clear guidance on when to lift heavier or add reps."
+                    />
+                    <PremiumFeature
+                      icon={<Zap color="#FF5722" size={18} />}
+                      title="Progress Charts & Muscle Recovery"
+                      subtitle="Track your strength gains and see which muscles are rested."
+                    />
+                    <PremiumFeature
+                      icon={<Target color="#FF5722" size={18} />}
+                      title="Personalized Calorie & Meal Targets"
+                      subtitle="Daily calorie, protein, and water goals tailored to you."
+                    />
+                    <PremiumFeature
+                      icon={<CheckCircle2 color="#FF5722" size={18} />}
+                      title="Unlimited History & No Ads"
+                      subtitle="View your full workout history forever with an ad-free app."
+                    />
+                  </View>
+                </ScrollView>
 
-                <View className="mt-auto pb-8">
+                <View className="pt-2.5 pb-3 bg-white border-t border-gray-100">
                   <TouchableOpacity activeOpacity={0.85}
                     onPress={handleNext}
-                    className="bg-[#FF5722] py-5 rounded-[28px] items-center shadow-xl shadow-orange-500/40 flex-row justify-center mb-4"
+                    className="bg-[#FF5722] py-4 rounded-[24px] items-center shadow-lg shadow-orange-500/30 flex-row justify-center"
                   >
-                    <Text className="text-white font-black text-lg mr-2">Continue Setup</Text>
-                    <ArrowRight color="white" size={22} />
+                    <Text className="text-white font-black text-base mr-2">
+                      Continue with Free Plan
+                    </Text>
+                    <ArrowRight color="white" size={20} />
                   </TouchableOpacity>
+                  <Text className="text-gray-400 text-[11px] font-semibold text-center mt-2">
+                    No payment needed now. Try Elite free for 7 days anytime in app.
+                  </Text>
                 </View>
               </Animated.View>
             )}
@@ -809,103 +1090,107 @@ export default function AccountSetupScreen({ onComplete }) {
               <Animated.View
                 style={{ flex: 1, opacity: fadeAnim, transform: [{ translateY: slideAnim }] }}
               >
-                <View className="flex-1 items-center justify-center">
-                  <View className="bg-rose-50 p-10 rounded-[50px] mb-8">
-                    <Heart color="#F43F5E" size={88} fill="#F43F5E33" strokeWidth={1.5} />
-                  </View>
-                  <Text className="text-4xl font-black text-gray-900 text-center">Sync Health</Text>
-                  <Text className="text-gray-500 text-center mt-4 px-6 text-base font-medium leading-6">
-                    Connect Google Health Connect to import daily steps, active calories, and distance automatically.
-                  </Text>
-
-                  {!healthConnectAvailable && (
-                    <View className="w-full mt-6 bg-amber-50 border border-amber-200 rounded-[24px] p-4 flex-row items-center">
-                      <View className="bg-amber-500/10 p-2 rounded-xl">
-                        <Heart color="#F59E0B" size={16} fill="#F59E0B33" />
-                      </View>
-                      <Text className="text-amber-900 font-black text-[10px] uppercase tracking-widest ml-3">
-                        Health Connect: Not Available on Device
-                      </Text>
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 20 }}
+                >
+                  <View className="items-center">
+                    <View className="bg-rose-50 p-8 rounded-[44px] mb-6">
+                      <Heart color="#F43F5E" size={76} fill="#F43F5E33" strokeWidth={1.5} />
                     </View>
-                  )}
+                    <Text className="text-3xl font-black text-gray-900 text-center">Sync Health</Text>
+                    <Text className="text-gray-500 text-center mt-3 px-4 text-sm font-medium leading-6">
+                      Connect Google Health Connect to import daily steps, active calories, and distance automatically.
+                    </Text>
 
-                  <View className="w-full mt-10 space-y-4">
-                    {healthConnectAvailable && (
-                      <TouchableOpacity activeOpacity={0.85} 
-                        onPress={handleGoogleFitConnect}
-                        disabled={loading}
-                        className="bg-[#F43F5E] w-full py-5 rounded-[32px] items-center shadow-2xl shadow-rose-500/30 flex-row justify-center"
-                      >
-                        {loading ? (
-                          <ActivityIndicator color="white" />
-                        ) : (
-                          <>
-                            <Text className="text-white font-black text-lg mr-2">
-                              Connect Health Connect
-                            </Text>
-                            <Activity color="white" size={22} />
-                          </>
-                        )}
-                      </TouchableOpacity>
+                    {!healthConnectAvailable && (
+                      <View className="w-full mt-5 bg-amber-50 border border-amber-200 rounded-[24px] px-4 py-3.5 flex-row items-center justify-center">
+                        <View className="bg-amber-500/10 p-2 rounded-xl mr-2.5 shrink-0">
+                          <Heart color="#F59E0B" size={16} fill="#F59E0B33" />
+                        </View>
+                        <Text className="text-amber-900 font-black text-[10px] uppercase tracking-wider text-center shrink">
+                          Health Connect: Not Available on Device
+                        </Text>
+                      </View>
                     )}
 
-                    <TouchableOpacity activeOpacity={0.85}
-                      onPress={handleSubmit}
-                      disabled={loading}
-                      className={`items-center py-5 rounded-[32px] ${
-                        !healthConnectAvailable ? 'bg-gray-900 shadow-xl' : ''
-                      }`}
-                    >
-                      {loading && !healthConnectAvailable ? (
-                        <ActivityIndicator color="white" />
-                      ) : (
-                        <Text
-                          className={
-                            !healthConnectAvailable
-                              ? 'text-white font-black text-lg'
-                              : 'text-gray-400 font-bold text-sm'
-                          }
+                    <View className="w-full mt-8 space-y-3">
+                      {healthConnectAvailable && (
+                        <TouchableOpacity activeOpacity={0.85} 
+                          onPress={handleGoogleFitConnect}
+                          disabled={loading}
+                          className="bg-[#F43F5E] w-full py-4 rounded-[26px] items-center shadow-2xl shadow-rose-500/30 flex-row justify-center"
                         >
-                          {!healthConnectAvailable ? 'Finish Setup' : 'Skip for now & Launch Dashboard'}
-                        </Text>
+                          {loading ? (
+                            <ActivityIndicator color="white" />
+                          ) : (
+                            <>
+                              <Text className="text-white font-black text-base mr-2">
+                                Connect Health Connect
+                              </Text>
+                              <Activity color="white" size={20} />
+                            </>
+                          )}
+                        </TouchableOpacity>
                       )}
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              </Animated.View>
-            )}
 
-            {step <= 4 && (
-              <View className="mt-auto py-6">
-                <TouchableOpacity activeOpacity={0.85}
-                  
-                  className={`py-5 rounded-[32px] flex-row items-center justify-center shadow-xl ${
-                    isStepComplete() && !loading
-                      ? 'bg-[#FF5722] shadow-orange-500/40'
-                      : 'bg-gray-100'
-                  }`}
-                  onPress={handleNext}
-                  disabled={loading || !isStepComplete()}
-                >
-                  {loading ? (
-                    <ActivityIndicator color="white" />
-                  ) : (
-                    <>
-                      <Text
-                        className={`text-xl font-black mr-2 ${
-                          isStepComplete() ? 'text-white' : 'text-gray-400'
+                      <TouchableOpacity activeOpacity={0.85}
+                        onPress={handleSubmit}
+                        disabled={loading}
+                        className={`items-center py-4 rounded-[26px] ${
+                          !healthConnectAvailable ? 'bg-gray-900 shadow-xl' : ''
                         }`}
                       >
-                        {step === 4 ? 'Calculate My Plan' : 'Continue'}
-                      </Text>
-                      <ChevronRight color={isStepComplete() ? 'white' : '#D1D5DB'} size={24} />
-                    </>
-                  )}
-                </TouchableOpacity>
-              </View>
+                        {loading && !healthConnectAvailable ? (
+                          <ActivityIndicator color="white" />
+                        ) : (
+                          <Text
+                            className={
+                              !healthConnectAvailable
+                                ? 'text-white font-black text-base'
+                                : 'text-gray-500 font-bold text-sm'
+                            }
+                          >
+                            {!healthConnectAvailable ? 'Finish Setup' : 'Skip for now & Launch Dashboard'}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </ScrollView>
+              </Animated.View>
             )}
-          </KeyboardAvoidingView>
-        </View>
+          </View>
+
+          {step <= 4 && (
+            <View className="px-6 pt-3 pb-5 bg-white border-t border-gray-100">
+              <TouchableOpacity activeOpacity={0.85}
+                className={`py-4 rounded-[26px] flex-row items-center justify-center shadow-lg ${
+                  isStepComplete() && !loading
+                    ? 'bg-[#FF5722] shadow-orange-500/30'
+                    : 'bg-gray-100'
+                }`}
+                onPress={handleNext}
+                disabled={loading || !isStepComplete()}
+              >
+                {loading ? (
+                  <ActivityIndicator color="white" />
+                ) : (
+                  <>
+                    <Text
+                      className={`text-lg font-black mr-2 ${
+                        isStepComplete() ? 'text-white' : 'text-gray-400'
+                      }`}
+                    >
+                      {step === 4 ? 'Calculate My Plan' : 'Continue'}
+                    </Text>
+                    <ChevronRight color={isStepComplete() ? 'white' : '#D1D5DB'} size={22} />
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          )}
+        </KeyboardAvoidingView>
       </View>
     </SafeAreaView>
   );

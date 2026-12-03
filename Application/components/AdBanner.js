@@ -133,32 +133,34 @@ export default function AdBanner({ isPremium = false, extraClass = '' }) {
         borderColor: promo.borderColor,
         borderWidth: 1,
       }}
-      className={`rounded-2xl px-4 py-3.5 my-3 flex-row items-center shadow-sm ${extraClass}`}
+      className={`rounded-2xl px-3 py-3 my-3 flex-row items-center shadow-sm ${extraClass}`}
     >
       <View
         style={{ backgroundColor: promo.iconBg }}
-        className="w-10 h-10 rounded-xl items-center justify-center mr-3.5 shrink-0"
+        className="w-9 h-9 rounded-xl items-center justify-center mr-2.5 shrink-0"
       >
-        <IconComp color={promo.accent} size={19} />
+        <IconComp color={promo.accent} size={18} />
       </View>
 
       <View className="flex-1 pr-2">
         <View className="flex-row items-center mb-0.5">
           <View
             style={{ backgroundColor: 'rgba(255, 255, 255, 0.1)' }}
-            className="px-1.5 py-0.5 rounded mr-2"
+            className="px-1.5 py-0.5 rounded mr-1.5 shrink-0"
           >
             <Text
               style={{ color: '#D1D5DB' }}
-              className="text-[8px] font-black uppercase tracking-widest"
+              className="text-[8px] font-black uppercase tracking-wider"
             >
               AD
             </Text>
           </View>
           <Text
             style={{ color: '#FFFFFF' }}
-            className="font-black text-sm tracking-tight flex-1"
+            className="font-black text-[13px] tracking-tight flex-1"
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.85}
           >
             {promo.brand}
           </Text>
@@ -174,7 +176,7 @@ export default function AdBanner({ isPremium = false, extraClass = '' }) {
 
       <View
         style={{ backgroundColor: promo.accent }}
-        className="px-3 py-2 rounded-xl flex-row items-center shrink-0"
+        className="px-2.5 py-1.5 rounded-xl flex-row items-center shrink-0"
       >
         <Text
           style={{ color: promo.ctaTextColor }}

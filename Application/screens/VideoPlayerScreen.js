@@ -66,8 +66,18 @@ export default function VideoPlayerScreen({ navigation, route }) {
 
   const countdownTimer = useRef(null);
   const durationRef = useRef(0);
+  const currentTimeRef = useRef(0);
+  const hasPlaybackStartedRef = useRef(false);
+  const loadingPlaylistRef = useRef(true);
+  const videoUriRef = useRef(null);
+  const showSuccessRef = useRef(false);
+  const countdownRef = useRef(null);
   const successAnim = useRef(new Animated.Value(0)).current;
   const successScale = useRef(new Animated.Value(0.85)).current;
+
+  loadingPlaylistRef.current = loadingPlaylist;
+  showSuccessRef.current = showSuccess;
+  countdownRef.current = countdown;
 
   useEffect(() => {
     trackAppEvent('video_course_opened', {
@@ -191,7 +201,24 @@ export default function VideoPlayerScreen({ navigation, route }) {
   };
 
   const currentVideo = playlist[currentIndex] || null;
-  const videoUri = getDirectLink(currentVideo?.video_url || program?.video_url);
+  const videoUri = loadingPlaylist
+    ? null
+    : getDirectLink(currentVideo?.video_url || program?.video_url);
+  videoUriRef.current = videoUri;
+
+  useEffect(() => {
+    setShowSuccess(false);
+    setCountdown(null);
+    setCurrentTime(0);
+    setDuration(0);
+    currentTimeRef.current = 0;
+    durationRef.current = 0;
+    hasPlaybackStartedRef.current = false;
+    if (countdownTimer.current) {
+      clearInterval(countdownTimer.current);
+      countdownTimer.current = null;
+    }
+  }, [videoUri, currentIndex]);
 
   const player = useVideoPlayer(videoUri || null, (p) => {
     p.loop = false;
@@ -210,14 +237,34 @@ export default function VideoPlayerScreen({ navigation, route }) {
         durationRef.current = player.duration;
         setDuration(player.duration);
       }
+      if (
+        status === 'readyToPlay' &&
+        videoUriRef.current &&
+        !loadingPlaylistRef.current &&
+        !hasPlaybackStartedRef.current &&
+        !showSuccessRef.current &&
+        countdownRef.current === null
+      ) {
+        try {
+          player.play();
+        } catch {}
+      }
     });
 
     const playingSub = player.addListener('playingChange', ({ isPlaying: nowPlaying }) => {
       setIsPlaying(nowPlaying);
+      if (nowPlaying && videoUriRef.current && !loadingPlaylistRef.current) {
+        hasPlaybackStartedRef.current = true;
+      }
     });
 
     const timeSub = player.addListener('timeUpdate', ({ currentTime: ct }) => {
-      setCurrentTime(ct || 0);
+      const safeCt = Number(ct) || 0;
+      currentTimeRef.current = safeCt;
+      setCurrentTime(safeCt);
+      if (safeCt > 0.25 && videoUriRef.current && !loadingPlaylistRef.current) {
+        hasPlaybackStartedRef.current = true;
+      }
       if (player.duration > 0 && Math.abs(player.duration - durationRef.current) > 0.1) {
         durationRef.current = player.duration;
         setDuration(player.duration);
@@ -225,6 +272,18 @@ export default function VideoPlayerScreen({ navigation, route }) {
     });
 
     const endSub = player.addListener('playToEnd', () => {
+      // Ignore spurious Android ExoPlayer playToEnd events emitted on empty/initial source swaps
+      if (loadingPlaylistRef.current || !videoUriRef.current || !hasPlaybackStartedRef.current) {
+        return;
+      }
+      const dur = durationRef.current || player.duration || 0;
+      const ct = currentTimeRef.current || player.currentTime || 0;
+      if (dur > 2 && ct < dur * 0.8) {
+        return;
+      }
+      try {
+        player.pause();
+      } catch {}
       if (currentIndex < playlist.length - 1) {
         startCountdown();
       } else {
@@ -524,6 +583,9 @@ export default function VideoPlayerScreen({ navigation, route }) {
               activeOpacity={0.85}
               onPress={() => {
                 setShowSuccess(false);
+                currentTimeRef.current = 0;
+                setCurrentTime(0);
+                hasPlaybackStartedRef.current = true;
                 if (player) {
                   player.currentTime = 0;
                   player.play();
@@ -543,7 +605,10 @@ export default function VideoPlayerScreen({ navigation, route }) {
                 onPress={() => {
                   setShowSuccess(false);
                   setCountdown(null);
+                  currentTimeRef.current = 0;
+                  setCurrentTime(0);
                   if (currentIndex === 0) {
+                    hasPlaybackStartedRef.current = true;
                     if (player) {
                       player.currentTime = 0;
                       player.play();

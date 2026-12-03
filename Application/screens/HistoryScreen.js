@@ -7,14 +7,12 @@ import {
   ActivityIndicator,
   Modal,
   ScrollView,
-  Image,
   useWindowDimensions,
   RefreshControl,
-  Linking,
   Platform,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTopInset } from '../components/OfflineBanner';
 import MainHeader from '../components/MainHeader';
 import {
@@ -22,12 +20,9 @@ import {
   ChevronRight,
   Dumbbell,
   X,
-  Plus,
   Crown,
-  Headset,
   Flame,
   Timer,
-  Music,
   Trash2,
   Smile,
   Meh,
@@ -36,7 +31,7 @@ import {
 } from 'lucide-react-native';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
 import { format, subDays, startOfDay, endOfDay, isSameDay, subYears } from 'date-fns';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
@@ -97,6 +92,8 @@ export default function HistoryScreen({ navigation }) {
   const [listRefreshKey, setListRefreshKey] = useState(0);
   const [headerRefreshKey, setHeaderRefreshKey] = useState(0);
   const listRef = useRef(null);
+  const pendingScrollTopRef = useRef(false);
+  useScrollToTop(listRef);
   const isFocusedRef = useRef(false);
   const hasLoadedOnceRef = useRef(false);
   const lastFetchAtRef = useRef(0);
@@ -333,9 +330,25 @@ export default function HistoryScreen({ navigation }) {
     });
   }, [selectedDay]);
 
+  useEffect(() => {
+    const unsubTabPress = navigation.addListener('tabPress', () => {
+      pendingScrollTopRef.current = true;
+      requestAnimationFrame(() => {
+        listRef.current?.scrollToOffset({ offset: 0, animated: false });
+      });
+    });
+    return unsubTabPress;
+  }, [navigation]);
+
   useFocusEffect(
     useCallback(() => {
       isFocusedRef.current = true;
+      if (pendingScrollTopRef.current) {
+        pendingScrollTopRef.current = false;
+        requestAnimationFrame(() => {
+          listRef.current?.scrollToOffset({ offset: 0, animated: false });
+        });
+      }
       const now = Date.now();
       if (!hasLoadedOnceRef.current || now - lastFetchAtRef.current >= 1500) {
         setSelectedDay(null);
