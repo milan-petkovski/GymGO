@@ -65,7 +65,7 @@
 | Platform                | Deployment State | Target Architecture                                                                                                              |
 | :---------------------- | :--------------: | :------------------------------------------------------------------------------------------------------------------------------- |
 | **Official Web Portal** |     **Live**     | Static Vite 8 bundle deployed on Netlify Edge ([gymgo.milanwebportal.com](https://gymgo.milanwebportal.com))                     |
-| **Android Application** | **v1.0.4 (Closed Testing)** | Expo 54 + React Native 0.81 (`com.milanwebportal.gymgo`) with Offline-First sync, Google Health Connect, RevenueCat, Promo Codes, and AdMob support |
+| **Android Application** | **v1.0.5 (Closed Testing)** | Expo 54 + React Native 0.81 (`com.milanwebportal.gymgo`) with Offline-First sync, Google Health Connect, RevenueCat, Promo Codes, and AdMob support |
 | **iOS Application**     |     Planned      | Expo 54 universal architecture with Apple HealthKit compatibility                                                                |
 
 ---
