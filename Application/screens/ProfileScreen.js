@@ -2259,7 +2259,7 @@ export default function ProfileScreen({ navigation }) {
 
               <View className="items-center">
                 <Text className="text-gray-400 font-bold text-[10px] mb-1">
-                  Version {Constants.expoConfig?.version || '1.0.5'}
+                  Version {Constants.expoConfig?.version || '1.0.6'}
                 </Text>
                 <Text className="text-gray-400 font-bold text-[10px]">
                   Copyright 2026 milanwebportal.com

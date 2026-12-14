@@ -35,7 +35,7 @@ function getAppVersion() {
   return String(
     Constants?.expoConfig?.version ||
       Constants?.manifest2?.extra?.expoClient?.version ||
-      '1.0.5'
+      '1.0.6'
   );
 }
 
