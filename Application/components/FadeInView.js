@@ -6,6 +6,7 @@ const FadeInView = React.memo(function FadeInView({
   children,
   style,
   ready = true,
+  trigger: _trigger,
   ...props
 }) {
   const opacity = useRef(new Animated.Value(0)).current;

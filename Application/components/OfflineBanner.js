@@ -7,7 +7,7 @@ import { flushOfflineQueue } from '../services/offlineQueue';
 
 /**
  * Returns 0 when the top OfflineBanner is visible (because the banner already
- * consumes insets.top), and insets.top otherwise — preventing double top gap.
+ * consumes insets.top), and insets.top otherwise, preventing double top gap.
  */
 export function useTopInset() {
   const insets = useSafeAreaInsets();

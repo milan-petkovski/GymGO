@@ -253,9 +253,23 @@ export async function getSubscriptionOfferings() {
       }) ||
       null;
 
-    const annualPrice = annualPackage?.product?.priceString
-      ? `${annualPackage.product.pricePerMonthString || annualPackage.product.priceString}/mo (${annualPackage.product.priceString}/yr)`
-      : FALLBACK_DISPLAY_PRICING.annual;
+    let annualPrice = FALLBACK_DISPLAY_PRICING.annual;
+    if (annualPackage?.product?.priceString) {
+      const perMonthStr = annualPackage.product.pricePerMonthString;
+      if (perMonthStr) {
+        annualPrice = `${perMonthStr}/mo (${annualPackage.product.priceString}/yr)`;
+      } else if (
+        typeof annualPackage.product.price === 'number' &&
+        Number.isFinite(annualPackage.product.price) &&
+        annualPackage.product.price > 0
+      ) {
+        const monthlyApprox = (annualPackage.product.price / 12).toFixed(2);
+        const currencyPrefix = String(annualPackage.product.priceString).replace(/[0-9.,\s]+/g, '') || '$';
+        annualPrice = `${currencyPrefix}${monthlyApprox}/mo (${annualPackage.product.priceString}/yr)`;
+      } else {
+        annualPrice = `${annualPackage.product.priceString}/yr`;
+      }
+    }
 
     const monthlyPrice = monthlyPackage?.product?.priceString
       ? `${monthlyPackage.product.priceString}/mo`
@@ -288,6 +302,13 @@ export async function purchasePremiumPlan(planType = 'annual', userId = null) {
   const resolvedUserId =
     userId || (await getAuthenticatedUser().then((u) => u?.id || null));
 
+  if (!resolvedUserId) {
+    return {
+      success: false,
+      message: 'Please sign in before starting a subscription.',
+    };
+  }
+
   await initBilling(resolvedUserId);
   const Purchases = loadPurchasesSDK();
 
@@ -307,8 +328,16 @@ export async function purchasePremiumPlan(planType = 'annual', userId = null) {
       typeof planType === 'object' && planType?.product
         ? planType
         : normalizedPlan.includes('month')
-          ? offerings.monthlyPackage
-          : offerings.annualPackage || offerings.packages[0] || null;
+          ? offerings.monthlyPackage ||
+            offerings.packages.find((p) =>
+              String(p?.product?.identifier || '').includes('gymgo_premium_monthly')
+            ) ||
+            null
+          : offerings.annualPackage ||
+            offerings.packages.find((p) =>
+              String(p?.product?.identifier || '').includes('gymgo_premium_annual')
+            ) ||
+            null;
 
     if (!targetPackage) {
       return {
@@ -368,6 +397,13 @@ export async function purchaseCourseProgram(program, userId = null) {
   const resolvedUserId =
     userId || (await getAuthenticatedUser().then((u) => u?.id || null));
 
+  if (!resolvedUserId) {
+    return {
+      success: false,
+      message: 'Please sign in before purchasing a course.',
+    };
+  }
+
   await initBilling(resolvedUserId);
   const Purchases = loadPurchasesSDK();
 
@@ -388,7 +424,8 @@ export async function purchaseCourseProgram(program, userId = null) {
 
     let storeProduct = null;
     if (typeof Purchases.getProducts === 'function') {
-      const products = await Purchases.getProducts([candidateProductId]);
+      const nonSubCategory = Purchases.PRODUCT_CATEGORY?.NON_SUBSCRIPTION || 'NON_SUBSCRIPTION';
+      const products = await Purchases.getProducts([candidateProductId], nonSubCategory);
       storeProduct = Array.isArray(products) && products.length > 0 ? products[0] : null;
     }
 
@@ -401,10 +438,15 @@ export async function purchaseCourseProgram(program, userId = null) {
       };
     }
 
+    const inappType = Purchases.PURCHASE_TYPE?.INAPP || 'inapp';
     const purchaseResult =
       typeof Purchases.purchaseStoreProduct === 'function'
         ? await Purchases.purchaseStoreProduct(storeProduct)
-        : await Purchases.purchaseProduct(storeProduct.identifier || candidateProductId);
+        : await Purchases.purchaseProduct(
+            storeProduct.identifier || candidateProductId,
+            null,
+            inappType
+          );
 
     const customerInfo = purchaseResult?.customerInfo || null;
     const verifiedStoreUnlock =

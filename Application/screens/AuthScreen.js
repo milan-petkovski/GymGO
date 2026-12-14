@@ -124,13 +124,11 @@ export default function AuthScreen() {
   }, [setBasicInfo]);
 
   useEffect(() => {
-    let timer;
-    if (resendTimer > 0) {
-      timer = setInterval(() => {
-        setResendTimer((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(timer);
+    if (resendTimer <= 0) return undefined;
+    const timer = setTimeout(() => {
+      setResendTimer((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
   }, [resendTimer]);
 
   useEffect(() => {
@@ -237,9 +235,10 @@ export default function AuthScreen() {
         if (!error) {
           failedLoginCountRef.current = 0;
           loginLockedUntilRef.current = 0;
+          clearPendingVerification().catch(() => {});
           trackAppEvent('login', { method: 'email' }).catch(() => {});
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        } else if (error.message.toLowerCase().includes('email not confirmed')) {
+        } else if (String(error.message || '').toLowerCase().includes('email not confirmed')) {
           await savePendingVerification(trimmedEmail);
           setView('verify');
           showAlert('Enter the 6-digit code sent to your email, or tap Resend.', 'info');

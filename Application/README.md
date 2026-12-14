@@ -32,10 +32,10 @@
 - **566+ Food Macro Database &amp; Adaptive TDEE**: Log meals quickly across 566+ curated foods with dynamic calorie and macro targets tailored to cut, maintenance, or bulk goals.
 - **Muscle Recovery &amp; Volume Analytics**: Visual progression charts, muscle group volume breakdown, readiness scoring, and body measurement history.
 - **Native HD Exercise Demos (`expo-video`)**: Hardware-accelerated video playback for exercise form demonstrations and structured routines.
-- **Supabase Auth, Cloud Sync &amp; Instant Account Deletion**: Real-time PostgreSQL synchronization protected by Row Level Security (RLS), plus one-step permanent account and data deletion (`Profile > Account Settings > Delete Account`).
+- **Supabase Auth, Cloud Sync &amp; Instant Account Deletion**: Real-time PostgreSQL synchronization protected by Row Level Security (RLS), plus one-step permanent account and data deletion (`Profile > Account & Data > Delete Account`).
 - **RevenueCat, Promo Codes &amp; AdMob**: Full Google Play subscription management via RevenueCat, in-app promotional code redemption, and non-intrusive AdMob integration for free-tier users.
-- **Google Health Connect Integration**: Direct Android synchronization for daily steps, active calories, and workout sessions.
-- **Fluid 120Hz Native UI**: Styled with NativeWind (Tailwind CSS), Lucide React Native vector icons, and Reanimated 4.
+- **Google Health Connect Integration**: Direct Android synchronization for daily steps, active calories burned, and distance.
+- **Fluid 120Hz Native UI**: Styled with NativeWind (Tailwind CSS) and Lucide React Native vector icons.
 
 ---
 

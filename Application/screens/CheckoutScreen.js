@@ -38,6 +38,18 @@ import FadeInView from '../components/FadeInView';
 import { useNetworkStore, checkConnectivityNow } from '../services/networkService';
 import { trackAppEvent } from '../services/analyticsService';
 
+const FALLBACK_COACH_AVATAR = {
+  uri: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=200&q=80',
+};
+
+const resolveImageSource = (img, fallback = FALLBACK_COACH_AVATAR) => {
+  if (!img) return fallback;
+  if (typeof img === 'number') return img;
+  if (typeof img === 'string') return { uri: img };
+  if (typeof img === 'object' && typeof img.uri === 'string' && img.uri) return img;
+  return fallback;
+};
+
 export default function CheckoutScreen({ navigation, route }) {
   const { program, trainer } = route.params || {};
   const insets = useSafeAreaInsets();
@@ -56,21 +68,34 @@ export default function CheckoutScreen({ navigation, route }) {
   });
 
   useEffect(() => {
-    getAuthenticatedUser().then(async (user) => {
-      const uid = user?.id || null;
-      setUserId(uid);
-      if (uid) {
-        const { data: prof } = await supabase
-          .from('profiles')
-          .select('is_premium, role')
-          .eq('id', uid)
-          .maybeSingle();
-        if (prof) {
-          setIsPremium(Boolean(prof.is_premium || prof.role === 'trainer' || prof.role === 'admin'));
+    let active = true;
+    getAuthenticatedUser()
+      .then(async (user) => {
+        if (!active) return;
+        const uid = user?.id || null;
+        setUserId(uid);
+        if (uid) {
+          const { data: prof } = await supabase
+            .from('profiles')
+            .select('is_premium, role')
+            .eq('id', uid)
+            .maybeSingle();
+          if (active && prof) {
+            const unlockedByPremium = Boolean(
+              prof.is_premium || prof.role === 'trainer' || prof.role === 'admin'
+            );
+            setIsPremium(unlockedByPremium);
+            if (unlockedByPremium && program?.id) {
+              navigation.replace('VideoPlayer', { program });
+            }
+          }
         }
-      }
-    });
-  }, []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [navigation, program]);
 
   const benefits = [
     'Full Lifetime Course Access',
@@ -168,14 +193,18 @@ export default function CheckoutScreen({ navigation, route }) {
     const res = await restoreUserPurchases(userId);
     setRestoring(false);
 
-    const hasCourse = (res.unlockedProgramIds || []).includes(program?.id);
+    const hasCourse = Boolean(
+      res.isPremium || (res.unlockedProgramIds || []).includes(program?.id)
+    );
     if (hasCourse) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setFeedbackModal({
         visible: true,
         type: 'success',
         title: 'Course Restored!',
-        message: 'Your previous course unlock has been restored.',
+        message: res.isPremium
+          ? 'Your GymGo Elite membership has been restored with full course access.'
+          : 'Your previous course unlock has been restored.',
         unlocked: true,
       });
     } else {
@@ -323,11 +352,7 @@ export default function CheckoutScreen({ navigation, route }) {
 
               <View className="flex-row items-center border-t border-white/10 pt-5">
                 <Image
-                  source={{
-                    uri:
-                      trainer?.image ||
-                      'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=200&q=80',
-                  }}
+                  source={resolveImageSource(trainer?.imageUrl || trainer?.image)}
                   className="w-12 h-12 rounded-2xl bg-white/10"
                 />
                 <View className="ml-4 flex-1">

@@ -49,6 +49,17 @@ import { safeOpenUrl } from '../utils/linking';
 const SUPPORT_URL = 'https://gymgo.milanwebportal.com/support.html';
 const COACH_EMAIL = 'contact@milanwebportal.com';
 const GYMGO_TEAM_IMG = require('../assets/gymgo-team.jpg');
+const FALLBACK_COACH_AVATAR = {
+  uri: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?w=200&q=80',
+};
+
+const resolveImageSource = (img, fallback = FALLBACK_COACH_AVATAR) => {
+  if (!img) return fallback;
+  if (typeof img === 'number') return img;
+  if (typeof img === 'string') return { uri: img };
+  if (typeof img === 'object' && typeof img.uri === 'string' && img.uri) return img;
+  return fallback;
+};
 
 export default function TrainerDetailScreen({ navigation, route }) {
   const { trainer } = route.params || {};
@@ -105,6 +116,10 @@ export default function TrainerDetailScreen({ navigation, route }) {
       }
 
       const isTeam = Boolean(trainer?.isGymGoTeam);
+      if (!isTeam && !trainer?.id) {
+        setLoading(false);
+        return;
+      }
 
       const [primaryRes, purchasesRes, reviewsRes, userProfileRes] = await Promise.all([
         isTeam
@@ -371,7 +386,10 @@ export default function TrainerDetailScreen({ navigation, route }) {
               source={
                 trainer?.isGymGoTeam
                   ? GYMGO_TEAM_IMG
-                  : { uri: trainerDetails?.profiles?.avatar_url || trainer?.image }
+                  : resolveImageSource(
+                      trainerDetails?.profiles?.avatar_url || trainer?.imageUrl || trainer?.image,
+                      GYMGO_TEAM_IMG
+                    )
               }
               className="w-32 h-32 rounded-[40px] border-4 border-white bg-gray-100"
             />

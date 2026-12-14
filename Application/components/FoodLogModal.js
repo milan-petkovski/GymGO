@@ -167,10 +167,13 @@ export default function FoodLogModal({ visible, onClose, onLogMeal }) {
     [foodSearchQuery, selectedFoodCategory]
   );
 
-  const liveFoodMacros = useMemo(
-    () => (selectedFood ? calculateFoodMacros(selectedFood, servingGrams) : null),
-    [selectedFood, servingGrams]
-  );
+  const liveFoodMacros = useMemo(() => {
+    if (!selectedFood) return null;
+    if (!String(servingGrams || '').trim()) {
+      return { calories: 0, protein: 0, carbs: 0, fats: 0, grams: 0 };
+    }
+    return calculateFoodMacros(selectedFood, servingGrams);
+  }, [selectedFood, servingGrams]);
 
   const gramPresets = useMemo(() => {
     if (!selectedFood) return [50, 100, 150, 200];
@@ -209,15 +212,21 @@ export default function FoodLogModal({ visible, onClose, onLogMeal }) {
   };
 
   const handleMacroChange = (key, rawVal) => {
-    const cleaned = rawVal.replace(/[^0-9.]/g, '').slice(0, 7);
+    const firstPass = rawVal.replace(/[^0-9.]/g, '');
+    const dotIdx = firstPass.indexOf('.');
+    const singleDot =
+      dotIdx === -1
+        ? firstPass
+        : firstPass.slice(0, dotIdx + 1) + firstPass.slice(dotIdx + 1).replace(/\./g, '');
+    const cleaned = singleDot.slice(0, 7);
     const numVal = parseFloat(cleaned);
     const bounded =
       cleaned && Number.isFinite(numVal) && numVal > 1500 ? '1500' : cleaned;
     setFoodData((prev) => {
       const next = { ...prev, [key]: bounded };
       const autoCal = calculateCaloriesFromMacros(next.protein, next.carbs, next.fats);
-      if ((!prev.calories || prev.calories === String(macroCalories)) && autoCal > 0) {
-        next.calories = String(Math.min(15000, autoCal));
+      if (!prev.calories || prev.calories === String(macroCalories)) {
+        next.calories = autoCal > 0 ? String(Math.min(15000, autoCal)) : '';
       }
       return next;
     });
@@ -619,7 +628,14 @@ export default function FoodLogModal({ visible, onClose, onLogMeal }) {
                             className="flex-1 text-white font-black text-base p-0"
                             keyboardType="numeric"
                             value={servingGrams}
-                            onChangeText={setServingGrams}
+                            onChangeText={(val) => {
+                              const digits = val.replace(/[^0-9]/g, '').slice(0, 4);
+                              if (!digits) {
+                                setServingGrams('');
+                                return;
+                              }
+                              setServingGrams(String(Math.min(5000, parseInt(digits, 10))));
+                            }}
                             placeholder="100"
                             placeholderTextColor="rgba(255,255,255,0.3)"
                           />

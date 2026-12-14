@@ -102,6 +102,7 @@ export default function VideoPlayerScreen({ navigation, route }) {
   const fetchPlaylist = async () => {
     setLoadingPlaylist(true);
     setOfflineError(false);
+    setPlayerStatus('loading');
 
     if (!useNetworkStore.getState().isOnline) {
       const online = await checkConnectivityNow(3500);
@@ -201,9 +202,7 @@ export default function VideoPlayerScreen({ navigation, route }) {
   };
 
   const currentVideo = playlist[currentIndex] || null;
-  const videoUri = loadingPlaylist
-    ? null
-    : getDirectLink(currentVideo?.video_url || program?.video_url);
+  const videoUri = loadingPlaylist ? null : getDirectLink(currentVideo?.video_url);
   videoUriRef.current = videoUri;
 
   useEffect(() => {
@@ -381,7 +380,7 @@ export default function VideoPlayerScreen({ navigation, route }) {
 
   const progress = duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
-  if (!loadingPlaylist && (offlineError || playerStatus === 'error')) {
+  if (!loadingPlaylist && offlineError) {
     return (
       <View className="flex-1 bg-[#0A0A0A] items-center justify-center px-8">
         <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />

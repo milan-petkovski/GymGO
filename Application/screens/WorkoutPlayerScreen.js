@@ -1094,6 +1094,10 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
         setShowExitModal(false);
         return true;
       }
+      if (currentStep === 0 && mode === 'guided') {
+        allowExitRef.current = true;
+        return false;
+      }
       if (sessionExercisesRef.current.length > 0 && !allowExitRef.current) {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         setShowExitModal(true);
@@ -1104,7 +1108,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
 
     const backSub = BackHandler.addEventListener('hardwareBackPress', onHardwareBack);
     const unsubBeforeRemove = navigation.addListener('beforeRemove', (e) => {
-      if (allowExitRef.current || sessionExercisesRef.current.length === 0) return;
+      if (allowExitRef.current || sessionExercisesRef.current.length === 0 || (currentStep === 0 && mode === 'guided')) return;
       e.preventDefault();
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setShowExitModal(true);
@@ -1114,7 +1118,7 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
       backSub.remove();
       unsubBeforeRemove();
     };
-  }, [navigation, saving, showExerciseSearch, showRoutineModal, showExitModal]);
+  }, [navigation, saving, showExerciseSearch, showRoutineModal, showExitModal, currentStep, mode]);
 
   const handleClosePress = () => {
     if (saving) return;
@@ -1715,7 +1719,11 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
     const startD = parseInputTime(startTime);
     const endD = parseInputTime(endTime);
     if (endD < startD) {
-      startD.setDate(startD.getDate() - 1);
+      if (mode === 'guided' && guidedStartRef.current) {
+        endD.setDate(endD.getDate() + 1);
+      } else {
+        startD.setDate(startD.getDate() - 1);
+      }
     }
     const durSeconds = durationMinutes * 60;
     const totalSessionVol = totalVolume;
@@ -1954,7 +1962,14 @@ export default function WorkoutPlayerScreen({ navigation, route }) {
                 Start Now
               </Text>
             </TouchableOpacity>
-            <TouchableOpacity activeOpacity={0.85}  onPress={() => navigation.goBack()} className="mt-8 p-4">
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => {
+                allowExitRef.current = true;
+                navigation.goBack();
+              }}
+              className="mt-8 p-4"
+            >
               <Text className="text-white/30 font-black uppercase text-xs tracking-widest">
                 Cancel
               </Text>

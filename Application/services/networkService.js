@@ -179,9 +179,7 @@ export function startNetworkMonitoring({ onAppActive, onAppBackground } = {}) {
   const appStateSub = AppState.addEventListener('change', (nextState) => {
     if (nextState === 'active') {
       if (typeof onAppActive === 'function') onAppActive();
-      checkConnectivityNow(4000).then((online) => {
-        if (online) notifyReconnect();
-      });
+      checkConnectivityNow(4000).catch(() => {});
     } else if (nextState === 'background' || nextState === 'inactive') {
       if (typeof onAppBackground === 'function') onAppBackground();
     }
@@ -191,9 +189,7 @@ export function startNetworkMonitoring({ onAppActive, onAppBackground } = {}) {
   let webOfflineHandler = null;
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     webOnlineHandler = () => {
-      checkConnectivityNow(3500).then((online) => {
-        if (online) notifyReconnect();
-      });
+      checkConnectivityNow(3500).catch(() => {});
     };
     webOfflineHandler = () => {
       useNetworkStore.getState().setOnline(false);

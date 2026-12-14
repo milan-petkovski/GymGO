@@ -234,7 +234,7 @@ export default function SoundtrackModal({ visible, onClose }) {
       await secureSetItem(key, JSON.stringify(updated));
       setTempUrl('');
       setErrorMsg('');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
       setErrorMsg('Could not save link locally.');
     }
@@ -247,7 +247,7 @@ export default function SoundtrackModal({ visible, onClose }) {
       const updated = { ...musicLinks, [activePlatform]: '' };
       setMusicLinks(updated);
       await secureSetItem(key, JSON.stringify(updated));
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     } catch {}
   };
 

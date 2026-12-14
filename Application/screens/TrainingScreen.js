@@ -1109,7 +1109,10 @@ export default function TrainingScreen({ navigation }) {
                             {isCustomMine && (
                               <TouchableOpacity
                                 activeOpacity={0.85}
-                                onPress={() => handleDeleteCustomTemplate(tpl)}
+                                onPress={(e) => {
+                                  e?.stopPropagation?.();
+                                  handleDeleteCustomTemplate(tpl);
+                                }}
                                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                 className="ml-2 bg-rose-50 p-1.5 rounded-lg border border-rose-100"
                               >

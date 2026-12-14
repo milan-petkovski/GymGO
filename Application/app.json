@@ -29,8 +29,7 @@
           "android": {
             "minSdkVersion": 26,
             "usesCleartextTraffic": false,
-            "reactNativeArchitectures": "arm64-v8a",
-            "ndkVersion": "26.1.10909125",
+            "reactNativeArchitectures": "armeabi-v7a,arm64-v8a",
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
             "extraProguardRules": "-keep class com.facebook.react.turbomodule.** { *; }\n-keep class com.facebook.hermes.** { *; }\n-keep class com.facebook.jni.** { *; }\n-keep class com.revenuecat.purchases.** { *; }\n-dontwarn com.revenuecat.purchases.**\n-keep class com.google.android.gms.ads.** { *; }\n-dontwarn com.google.android.gms.ads.**\n-keep class androidx.health.connect.** { *; }\n-keep class dev.matinzd.healthconnect.** { *; }\n-keep class com.horcrux.svg.** { *; }\n-keep class expo.modules.notifications.** { *; }\n-assumenosideeffects class android.util.Log {\n    public static int d(...);\n    public static int v(...);\n    public static int i(...);\n}"
@@ -57,8 +56,7 @@
       [
         "./plugins/withGoogleMobileAds",
         {
-          "androidAppId": "ca-app-pub-1498623250201325~4395450311",
-          "iosAppId": "ca-app-pub-1498623250201325~4395450311"
+          "androidAppId": "ca-app-pub-1498623250201325~4395450311"
         }
       ]
     ],

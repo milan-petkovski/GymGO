@@ -19,10 +19,17 @@ export default function RestTimerBar({
   const [totalDuration, setTotalDuration] = useState(durationSeconds);
   const endTimestampRef = useRef(null);
   const completedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
+  const intervalRef = useRef(null);
 
   useEffect(() => {
     if (!visible) {
       endTimestampRef.current = null;
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
       cancelRestTimerNotification();
       return undefined;
     }
@@ -42,14 +49,18 @@ export default function RestTimerBar({
 
       if (secsLeft <= 0) {
         completedRef.current = true;
+        if (intervalRef.current) {
+          clearInterval(intervalRef.current);
+          intervalRef.current = null;
+        }
         cancelRestTimerNotification();
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         try { Vibration.vibrate([0, 250, 120, 250]); } catch (_) {}
-        if (onComplete) onComplete();
+        if (onCompleteRef.current) onCompleteRef.current();
       }
     };
 
-    const interval = setInterval(syncRemaining, 250);
+    intervalRef.current = setInterval(syncRemaining, 250);
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         syncRemaining();
@@ -57,7 +68,10 @@ export default function RestTimerBar({
     });
 
     return () => {
-      clearInterval(interval);
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current);
+        intervalRef.current = null;
+      }
       appStateSub.remove();
       cancelRestTimerNotification();
     };

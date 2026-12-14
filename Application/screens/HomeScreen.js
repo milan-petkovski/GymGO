@@ -41,7 +41,13 @@ import {
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
-import { startOfDay, format } from 'date-fns';
+import { startOfDay, format, isValid } from 'date-fns';
+
+const safeFormatDate = (val, fmt, fallback = '--') => {
+  if (!val) return fallback;
+  const d = new Date(val);
+  return isValid(d) ? format(d, fmt) : fallback;
+};
 import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
 import SoundtrackModal from '../components/SoundtrackModal';
@@ -583,16 +589,17 @@ export default function HomeScreen({ navigation }) {
           resolvedDailyCalories !== (Number(profile?.daily_calories) || 0) ||
           healthResult.dailyDistance !== (Number(profile?.daily_distance) || 0);
         if (stepsChanged) {
-          supabase
-            .from('profiles')
-            .update({
-              daily_steps: liveSteps,
-              daily_calories: resolvedDailyCalories,
-              daily_distance: healthResult.dailyDistance,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', user.id)
-            .catch(() => {});
+          Promise.resolve(
+            supabase
+              .from('profiles')
+              .update({
+                daily_steps: liveSteps,
+                daily_calories: resolvedDailyCalories,
+                daily_distance: healthResult.dailyDistance,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', user.id)
+          ).catch(() => {});
         }
       }
 
@@ -756,10 +763,13 @@ export default function HomeScreen({ navigation }) {
       });
 
       if (error) throw error;
+      const nextIntake = (Number(smartSyncContextRef.current?.todayIntake) || 0) + safeCalories;
+      smartSyncContextRef.current = {
+        ...smartSyncContextRef.current,
+        todayIntake: nextIntake,
+      };
       syncSmartNotifications({
         ...smartSyncContextRef.current,
-        todayIntake: stats.todayIntake + safeCalories,
-        waterIntake: stats.waterIntake,
         force: true,
       }).catch(() => {});
       return true;
@@ -808,10 +818,13 @@ export default function HomeScreen({ navigation }) {
       });
 
       if (error) throw error;
+      const nextWater = (Number(smartSyncContextRef.current?.waterIntake) || 0) + ml;
+      smartSyncContextRef.current = {
+        ...smartSyncContextRef.current,
+        waterIntake: nextWater,
+      };
       syncSmartNotifications({
         ...smartSyncContextRef.current,
-        todayIntake: stats.todayIntake,
-        waterIntake: stats.waterIntake + ml,
         force: true,
       }).catch(() => {});
     } catch (e) {
@@ -1299,7 +1312,7 @@ export default function HomeScreen({ navigation }) {
               <SectionHeader
                 label="Your Journey"
                 title="Active Programs"
-                onPress={() => navigation.navigate('Workouts')}
+                onPress={() => navigation.navigate('Trainers')}
               />
               <View className="px-6 space-y-4">
                 {activePrograms.map((program) => (
@@ -1444,8 +1457,8 @@ export default function HomeScreen({ navigation }) {
                           : ''}
                       </Text>
                       <Text className="text-gray-400 font-bold text-xs" numberOfLines={1}>
-                        {format(new Date(session.started_at), 'MMM d • HH:mm')}
-                        {session.completed_at ? ` - ${format(new Date(session.completed_at), 'HH:mm')}` : ''}
+                        {safeFormatDate(session.started_at, 'MMM d • HH:mm')}
+                        {session.completed_at ? ` - ${safeFormatDate(session.completed_at, 'HH:mm')}` : ''}
                       </Text>
                     </View>
                     <View className="items-end shrink-0">

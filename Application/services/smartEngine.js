@@ -889,8 +889,8 @@ export function calculateMuscleRecovery(sessionsWithExercises = [], referenceNow
 
   for (const session of sessionsWithExercises) {
     const sessionTs = parseTimestamp(session);
-    if (sessionTs === null) continue;
-    const elapsedHours = Math.max(0, (nowTs - sessionTs) / MS_PER_HOUR);
+    if (sessionTs === null || sessionTs > nowTs) continue;
+    const elapsedHours = (nowTs - sessionTs) / MS_PER_HOUR;
     if (elapsedHours > 96) continue;
 
     const muscleSets = extractSessionMuscleSets(session);
@@ -1033,8 +1033,13 @@ export function generateSmartRoutine({
     .map((s) => ({ session: s, ts: parseTimestamp(s) ?? 0 }))
     .sort((a, b) => b.ts - a.ts);
   const lastSession = sortedSessions[0]?.session || null;
-  const lastTemplateId = lastSession?.template_id ?? lastSession?.workout_template_id ?? null;
-  const lastSessionName = String(lastSession?.name ?? lastSession?.title ?? '').toLowerCase().trim();
+  const lastTemplateId =
+    lastSession?.template_id ?? lastSession?.workout_template_id ?? lastSession?.workout_id ?? null;
+  const lastSessionName = String(
+    lastSession?.name ?? lastSession?.title ?? lastSession?.workouts?.name ?? ''
+  )
+    .toLowerCase()
+    .trim();
 
   const scored = templates.map((template) => {
     const info = inspectTemplateProfile(template);
@@ -1129,7 +1134,8 @@ export function calculateStreak(sessions = [], referenceNow = Date.now()) {
   todayDate.setHours(0, 0, 0, 0);
   const todayKey = toLocalDateKey(todayDate.getTime());
 
-  const yesterdayDate = new Date(todayDate.getTime() - MS_PER_DAY);
+  const yesterdayDate = new Date(todayDate.getTime());
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
   const yesterdayKey = toLocalDateKey(yesterdayDate.getTime());
 
   const activeDateKeys = new Set();
@@ -1157,7 +1163,7 @@ export function calculateStreak(sessions = [], referenceNow = Date.now()) {
   let streak = 0;
   while (activeDateKeys.has(toLocalDateKey(cursorDate.getTime()))) {
     streak += 1;
-    cursorDate = new Date(cursorDate.getTime() - MS_PER_DAY);
+    cursorDate.setDate(cursorDate.getDate() - 1);
   }
   return streak;
 }

@@ -4,14 +4,13 @@ import {
   Text,
   TouchableOpacity,
   ScrollView,
-  Linking,
   ActivityIndicator,
   Modal,
   TextInput,
   KeyboardAvoidingView,
   Platform,
-  StatusBar,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ChevronLeft,
@@ -28,7 +27,7 @@ import {
   AlertCircle,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
-import { supabase, getAuthenticatedUser } from '../supabaseClient';
+import { getAuthenticatedUser } from '../supabaseClient';
 import {
   getSubscriptionOfferings,
   purchasePremiumPlan,
@@ -242,7 +241,7 @@ export default function PremiumScreen({ navigation }) {
 
   return (
     <View className="flex-1 bg-[#0A0A0A]">
-      <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+      <StatusBar style="light" translucent backgroundColor="transparent" />
       <Modal
         visible={statusModal.visible}
         transparent
@@ -470,6 +469,10 @@ export default function PremiumScreen({ navigation }) {
               </>
             )}
           </TouchableOpacity>
+
+          <Text className="text-white/45 text-[10px] font-medium text-center leading-4 mb-3 px-2">
+            Subscriptions renew automatically unless cancelled at least 24 hours before the end of the current period. Manage or cancel anytime in Google Play Store settings.
+          </Text>
 
           <View className="flex-row items-center justify-center space-x-8 opacity-60">
             <TouchableOpacity activeOpacity={0.85}  onPress={handleRestore} disabled={restoring} className="py-1">

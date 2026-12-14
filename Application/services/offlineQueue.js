@@ -560,33 +560,42 @@ export async function flushOfflineQueue(userId = null) {
   useNetworkStore.getState().setSyncState({ isSyncing: true, lastSyncError: null });
 
   let synced = 0;
-  const remaining = [];
+  const processedIds = new Set();
+  const updatedById = new Map();
   let hitNetworkStop = false;
 
   try {
     for (let i = 0; i < queue.length; i += 1) {
       const item = queue[i];
       if (hitNetworkStop) {
-        remaining.push(item);
         continue;
       }
 
       try {
         await executeQueuedItem(item, uid);
         synced += 1;
+        processedIds.add(item.id);
       } catch (err) {
         if (isNetworkError(err)) {
           hitNetworkStop = true;
-          remaining.push(item);
+          updatedById.set(item.id, item);
         } else {
           const nextAttempts = (Number(item.attempts) || 0) + 1;
           if (nextAttempts < MAX_PERMANENT_RETRIES) {
-            remaining.push({ ...item, attempts: nextAttempts });
+            updatedById.set(item.id, { ...item, attempts: nextAttempts });
+          } else {
+            processedIds.add(item.id);
           }
           // After MAX_PERMANENT_RETRIES of non-network errors, drop poison item so it doesn't block the queue
         }
       }
     }
+
+    // Re-read latest queue so mutations enqueued while flushing are never overwritten
+    const latestQueue = await readOfflineQueue(uid);
+    const remaining = latestQueue
+      .filter((item) => !processedIds.has(item.id))
+      .map((item) => (updatedById.has(item.id) ? updatedById.get(item.id) : item));
 
     await writeOfflineQueue(uid, remaining);
 

@@ -95,7 +95,7 @@ flowchart TD
         MobileApp --> OverloadEngine["Smart Algorithmic Overload Engine"]
         MobileApp --> VideoLayer["expo-video HD Exercise Player"]
         MobileApp --> StateLayer["Zustand 5 Global Store"]
-        MobileApp --> UI["NativeWind Tailwind & Reanimated 4"]
+        MobileApp --> UI["NativeWind Tailwind & Native Animated UI"]
     end
 
     subgraph CloudAndMonetization["Backend & Monetization Services"]
@@ -116,7 +116,7 @@ flowchart TD
 - **Mobile Framework**: Expo 54, React Native 0.81 (New Architecture), React 19
 - **Package Identifier**: `com.milanwebportal.gymgo`
 - **Progression &amp; Analytics**: Smart Algorithmic Overload Engine (double-progression, hybrid 1RM, adaptive TDEE, muscle recovery analytics)
-- **Media &amp; UI**: `expo-video`, NativeWind (Tailwind CSS), Lucide Icons, Reanimated 4
+- **Media &amp; UI**: `expo-video`, NativeWind (Tailwind CSS), Lucide Icons
 - **State Management**: Zustand 5
 - **Monetization**: RevenueCat (`react-native-purchases`), Promo Codes, Google Mobile Ads (AdMob)
 - **Backend &amp; Database**: Supabase (PostgreSQL, Auth, Realtime, Row Level Security, REST `support_tickets`)

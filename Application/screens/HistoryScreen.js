@@ -30,7 +30,13 @@ import {
   Trophy,
 } from 'lucide-react-native';
 import { supabase, getAuthenticatedUser } from '../supabaseClient';
-import { format, subDays, startOfDay, endOfDay, isSameDay, subYears } from 'date-fns';
+import { format, subDays, startOfDay, endOfDay, isSameDay, subYears, isValid } from 'date-fns';
+
+const safeFormatDate = (val, fmt, fallback = '--') => {
+  if (!val) return fallback;
+  const d = new Date(val);
+  return isValid(d) ? format(d, fmt) : fallback;
+};
 import { useFocusEffect, useScrollToTop } from '@react-navigation/native';
 import AdBanner from '../components/AdBanner';
 import FadeInView from '../components/FadeInView';
@@ -70,6 +76,7 @@ export default function HistoryScreen({ navigation }) {
   const topInset = useTopInset();
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedSession, setSelectedSession] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -126,6 +133,8 @@ export default function HistoryScreen({ navigation }) {
   };
 
   const fetchProfileAndHistory = async (pageToFetch = 0, isRefresh = false, dayFilter = selectedDay) => {
+    if (pageToFetch > 0 && loadingMore) return;
+    if (pageToFetch > 0) setLoadingMore(true);
     try {
       const user = await getAuthenticatedUser();
       if (!user) {
@@ -310,13 +319,18 @@ export default function HistoryScreen({ navigation }) {
           setListRefreshKey((prev) => prev + 1);
         }
       } else {
-        setHistory((prev) => [...prev, ...serverPageItems]);
+        setHistory((prev) => {
+          const seen = new Set(prev.map((item) => item.id));
+          const uniqueNext = serverPageItems.filter((item) => !seen.has(item.id));
+          return [...prev, ...uniqueNext];
+        });
         setPage(pageToFetch);
       }
     } catch (e) {
       if (__DEV__) console.error('History fetch error:', e);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
       setRefreshing(false);
       lastFetchAtRef.current = Date.now();
       hasLoadedOnceRef.current = true;
@@ -563,8 +577,8 @@ export default function HistoryScreen({ navigation }) {
                 {!session.workouts?.name && extraCount > 0 ? ` +${extraCount}` : ''}
               </Text>
               <Text className="text-gray-400 font-bold text-xs mt-0.5" numberOfLines={1}>
-                {format(new Date(session.started_at), 'MMM d, yyyy')} at{' '}
-                {format(new Date(session.started_at), 'HH:mm')}
+                {safeFormatDate(session.started_at, 'MMM d, yyyy')} at{' '}
+                {safeFormatDate(session.started_at, 'HH:mm')}
               </Text>
               {session.isPendingSync ? (
                 <View className="self-start bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md mt-1">
@@ -594,14 +608,15 @@ export default function HistoryScreen({ navigation }) {
   };
 
   const renderFooter = () => {
-    if (loading && page > 0) {
+    if (loadingMore) {
       return <ActivityIndicator className="my-8" color="#FF5722" size="small" />;
     }
 
     return (
       <View className="pb-12">
-        {page < totalPages - 1 && !loading && history.length > 0 && (
+        {page < totalPages - 1 && !loading && !loadingMore && history.length > 0 && (
           <TouchableOpacity activeOpacity={0.85}
+            disabled={loadingMore}
             onPress={() => fetchProfileAndHistory(page + 1, false, selectedDay)}
             className="mx-6 mt-4 mb-6 py-4 bg-gray-50 rounded-3xl border border-gray-100 items-center"
           >

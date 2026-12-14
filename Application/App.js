@@ -160,6 +160,7 @@ export default function App() {
       // Non-fatal
     }
 
+    let timeoutId;
     try {
       const result = await Promise.race([
         supabase
@@ -167,10 +168,14 @@ export default function App() {
           .select('is_verified')
           .eq('id', uid)
           .maybeSingle(),
-        new Promise((resolve) =>
-          setTimeout(() => resolve({ data: null, error: { message: 'timeout', isNetworkError: true } }), 6000)
-        ),
+        new Promise((resolve) => {
+          timeoutId = setTimeout(
+            () => resolve({ data: null, error: { message: 'timeout', isNetworkError: true } }),
+            6000
+          );
+        }),
       ]);
+      clearTimeout(timeoutId);
 
       if (result?.error && isNetworkError(result.error)) {
         return 'offline_unknown';
@@ -238,6 +243,7 @@ export default function App() {
           };
         });
       } else if (event === 'SIGNED_OUT') {
+        useOnboardingStore.getState().reset();
         resetBillingSession().catch(() => {});
         setAuthState({
           session: null,

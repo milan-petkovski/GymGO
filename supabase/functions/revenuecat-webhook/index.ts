@@ -3,8 +3,11 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const REVENUECAT_WEBHOOK_SECRET = Deno.env.get('REVENUECAT_WEBHOOK_SECRET') ?? '';
+const ALLOW_SANDBOX_WEBHOOKS = (Deno.env.get('ALLOW_SANDBOX_WEBHOOKS') ?? '').trim().toLowerCase() === 'true';
 
 const MAX_BODY_BYTES = 65_536;
+const PREMIUM_ENTITLEMENT_IDS = new Set(['premium', 'pro', 'gymgo_premium', 'gymgo_pro', 'elite']);
+const PREMIUM_PRODUCT_PREFIX = 'gymgo_premium';
 
 const ACTIVE_SUBSCRIPTION_EVENTS = new Set([
   'INITIAL_PURCHASE',
@@ -144,6 +147,12 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Missing event id' }, 400);
     }
 
+    const environment =
+      typeof event.environment === 'string' ? event.environment.trim().toUpperCase() : 'PRODUCTION';
+    if (environment === 'SANDBOX' && !ALLOW_SANDBOX_WEBHOOKS) {
+      return jsonResponse({ received: true, skipped: 'sandbox_ignored' }, 200);
+    }
+
     const appUserId = resolveTargetUserUuid(event, eventType);
     if (!appUserId) {
       return jsonResponse({ received: true, skipped: 'non_uuid_app_user_id' }, 200);
@@ -184,7 +193,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ received: true, duplicate: true }, 200);
     }
 
-    // Handle one-time course unlocks (product_id convention: gymgo_program_<uuid>)
+    // Handle one-time course unlocks & refunds (product_id convention: gymgo_program_<uuid>)
     if (eventType === 'NON_RENEWING_PURCHASE' && productId.startsWith('gymgo_program_')) {
       const rawUuid = productId.replace(/^gymgo_program_/, '').replace(/_/g, '-');
       if (!UUID_REGEX.test(rawUuid)) {
@@ -206,7 +215,35 @@ Deno.serve(async (req: Request) => {
         console.error('Webhook program purchase upsert failed');
         return jsonResponse({ error: 'Internal processing error' }, 500);
       }
+    } else if (eventType === 'REFUND' && productId.startsWith('gymgo_program_')) {
+      const rawUuid = productId.replace(/^gymgo_program_/, '').replace(/_/g, '-');
+      if (!UUID_REGEX.test(rawUuid)) {
+        return jsonResponse({ received: true, skipped: 'invalid_program_uuid' }, 200);
+      }
+
+      const { error: refundErr } = await supabaseAdmin
+        .from('user_purchases')
+        .delete()
+        .eq('user_id', appUserId)
+        .eq('program_id', rawUuid);
+
+      if (refundErr) {
+        console.error('Webhook program refund delete failed');
+        return jsonResponse({ error: 'Internal processing error' }, 500);
+      }
     } else if (ACTIVE_SUBSCRIPTION_EVENTS.has(eventType) || EXPIRED_SUBSCRIPTION_EVENTS.has(eventType)) {
+      const entitlementIds = Array.isArray(event.entitlement_ids)
+        ? event.entitlement_ids.map((id) => String(id || '').trim().toLowerCase())
+        : [];
+      const isPremiumProduct =
+        productId.toLowerCase().startsWith(PREMIUM_PRODUCT_PREFIX) ||
+        entitlementIds.some((id) => PREMIUM_ENTITLEMENT_IDS.has(id)) ||
+        (eventType === 'TRANSFER' && entitlementIds.length === 0 && !productId);
+
+      if (!isPremiumProduct) {
+        return jsonResponse({ received: true, skipped: 'non_premium_product' }, 200);
+      }
+
       const { data: currentProfile, error: profileReadErr } = await supabaseAdmin
         .from('profiles')
         .select('id, subscription_updated_at')
@@ -279,6 +316,40 @@ Deno.serve(async (req: Request) => {
       if (profileUpdateErr) {
         console.error('Webhook profile entitlement update failed');
         return jsonResponse({ error: 'Internal processing error' }, 500);
+      }
+
+      // On TRANSFER, revoke Premium from source user(s) unless they hold an active 100% promo unlock
+      if (eventType === 'TRANSFER' && Array.isArray(event.transferred_from)) {
+        const sourceUuids = event.transferred_from
+          .filter((id): id is string => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter((id) => UUID_REGEX.test(id) && id !== appUserId);
+
+        const todayIsoDate = new Date().toISOString().slice(0, 10);
+        for (const sourceId of sourceUuids) {
+          const { data: srcPromos } = await supabaseAdmin
+            .from('user_promo_codes')
+            .select('id, granted_premium, promo_codes!inner(is_active, discount_type, discount_value, valid_until)')
+            .eq('user_id', sourceId);
+          const hasPromo = Array.isArray(srcPromos) && srcPromos.some((row) => {
+            const pc = Array.isArray(row.promo_codes) ? row.promo_codes[0] : row.promo_codes;
+            if (!pc || pc.is_active === false) return false;
+            if (String(pc.discount_type || '').toLowerCase() !== 'percentage') return false;
+            if (Number(pc.discount_value || 0) < 100) return false;
+            if (pc.valid_until && String(pc.valid_until) < todayIsoDate) return false;
+            return row.granted_premium !== false;
+          });
+          if (!hasPromo) {
+            await supabaseAdmin
+              .from('profiles')
+              .update({
+                is_premium: false,
+                subscription_updated_at: eventTimestampIso,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', sourceId);
+          }
+        }
       }
     }
 

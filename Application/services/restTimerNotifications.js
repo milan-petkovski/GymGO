@@ -64,10 +64,14 @@ async function ensureRestNotificationReady(Notifications) {
       channelReady = true;
     }
 
-    if (!permissionChecked && typeof Notifications.getPermissionsAsync === 'function') {
-      permissionChecked = true;
+    if (typeof Notifications.getPermissionsAsync === 'function') {
       const existing = await Notifications.getPermissionsAsync();
-      if (existing?.status !== 'granted' && typeof Notifications.requestPermissionsAsync === 'function') {
+      if (
+        existing?.status !== 'granted' &&
+        !permissionChecked &&
+        typeof Notifications.requestPermissionsAsync === 'function'
+      ) {
+        permissionChecked = true;
         await Notifications.requestPermissionsAsync();
       }
     }
@@ -122,6 +126,18 @@ export async function cancelRestTimerNotification() {
       if (typeof Notifications.dismissNotificationAsync === 'function') {
         await Notifications.dismissNotificationAsync(idToCancel).catch(() => {});
       }
+    }
+    if (
+      typeof Notifications.getAllScheduledNotificationsAsync === 'function' &&
+      typeof Notifications.cancelScheduledNotificationAsync === 'function'
+    ) {
+      const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+      const restNotifs = (scheduled || []).filter(
+        (n) => n?.content?.data?.category === 'rest_timer'
+      );
+      await Promise.allSettled(
+        restNotifs.map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier))
+      );
     }
   } catch {
     scheduledId = null;

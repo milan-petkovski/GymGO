@@ -218,8 +218,18 @@ export async function cancelAllSmartNotifications(userId = null) {
         )
       );
     }
-    if (Notifications && typeof Notifications.cancelAllScheduledNotificationsAsync === 'function') {
-      await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+    if (
+      Notifications &&
+      typeof Notifications.getAllScheduledNotificationsAsync === 'function' &&
+      typeof Notifications.cancelScheduledNotificationAsync === 'function'
+    ) {
+      const scheduled = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+      const smartNotifs = (scheduled || []).filter(
+        (n) => n?.content?.data?.source === 'gymgo_smart'
+      );
+      await Promise.allSettled(
+        smartNotifs.map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier))
+      );
     }
     await secureRemoveItem(idsKey);
   } catch {
@@ -253,9 +263,10 @@ export async function syncSmartNotifications(context = {}) {
   const Notifications = getNotificationsModule();
   if (!Notifications) return { scheduled: 0, supported: false };
 
-  const prefs = await loadSmartNotificationPrefs();
+  const scopedUserId = context.userId || null;
+  const prefs = await loadSmartNotificationPrefs(scopedUserId);
   if (!prefs.enabled) {
-    await cancelAllSmartNotifications();
+    await cancelAllSmartNotifications(scopedUserId);
     return { scheduled: 0, enabled: false };
   }
 

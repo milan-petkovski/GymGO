@@ -18,7 +18,7 @@ const REMOVED_PERMISSIONS = [
 ];
 
 module.exports = function withHealthConnectManifest(config) {
-  return withAndroidManifest(config, (modConfig) => {
+  config = withAndroidManifest(config, (modConfig) => {
     const manifest = modConfig.modResults.manifest;
     AndroidConfig.Manifest.ensureToolsAvailable(modConfig.modResults);
 

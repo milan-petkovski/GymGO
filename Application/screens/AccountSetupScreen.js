@@ -482,7 +482,13 @@ export default function AccountSetupScreen({ onComplete }) {
   const handleGoogleFitConnect = async () => {
     try {
       setLoading(true);
-      const metrics = await fetchTodayHealthConnectMetrics({ promptForPermission: true });
+      let metrics;
+      try {
+        metrics = await fetchTodayHealthConnectMetrics({ promptForPermission: true });
+      } catch {
+        setHealthConnectAvailable(false);
+        return;
+      }
       if (!metrics || metrics.unavailable) {
         setHealthConnectAvailable(false);
         return;
@@ -534,8 +540,12 @@ export default function AccountSetupScreen({ onComplete }) {
 
       showAlert('Health Connect synced successfully!', 'success');
       await handleSubmit();
-    } catch {
-      setHealthConnectAvailable(false);
+    } catch (err) {
+      showAlert(
+        isNetworkError(err)
+          ? 'No internet connection. Try syncing Health Connect again once online.'
+          : err?.message || 'Could not save Health Connect sync. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
@@ -645,7 +655,6 @@ export default function AccountSetupScreen({ onComplete }) {
           ? 'No internet connection. Your setup answers are kept. Try again once online.'
           : error.message || 'Setup failed. Check your connection.'
       );
-      setStep(4);
     } finally {
       setLoading(false);
     }

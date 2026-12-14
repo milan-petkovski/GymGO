@@ -45,15 +45,22 @@ window.addEventListener('resize', () => {
 let preloaderCompleted = false;
 setTimeout(() => {
   if (preloaderCompleted) return;
+  preloaderCompleted = true;
   const preloader = document.getElementById('preloader');
   if (preloader) preloader.classList.add('hidden');
   document.body.classList.add('is-loaded');
   document.documentElement.classList.add('is-loaded');
+  if (window.location.pathname !== '/' && window.location.pathname !== '/index.html') {
+    document.body.classList.add('is-subpage');
+  }
   document.querySelectorAll('.reveal').forEach((el) => el.classList.add('active'));
+  initFAQAccordion();
+  initNavbarEffects();
 }, 4000);
 
 // -------- PRELOADER --------
-window.addEventListener('load', () => {
+const runInitialReveal = () => {
+  if (preloaderCompleted) return;
   preloaderCompleted = true;
   const preloader = document.getElementById('preloader');
   const logo = document.querySelector('.preloader-logo');
@@ -154,7 +161,13 @@ window.addEventListener('load', () => {
       });
     }
   });
-});
+};
+
+if (document.readyState === 'complete') {
+  runInitialReveal();
+} else {
+  window.addEventListener('load', runInitialReveal);
+}
 
 // -----------------------------------------------------------------------------
 // MASTER ANIMATION INITIALIZATION
@@ -844,16 +857,20 @@ function initParallaxEffects() {
 // -----------------------------------------------------------------------------
 function initNavbarEffects() {
   const navbar = document.getElementById('navbar') || document.querySelector('.nav');
-  if (!navbar) return;
+  if (!navbar || navbar.dataset.scrollBound === '1') return;
+  navbar.dataset.scrollBound = '1';
 
-  window.addEventListener('scroll', () => {
+  const applyScrollState = () => {
     const currentScroll = window.scrollY;
-    if (currentScroll > 60) {
+    if (currentScroll > 60 || document.body.classList.contains('is-subpage')) {
       navbar.classList.add('scrolled');
-    } else if (!document.body.classList.contains('is-subpage')) {
+    } else {
       navbar.classList.remove('scrolled');
     }
-  }, { passive: true });
+  };
+
+  applyScrollState();
+  window.addEventListener('scroll', applyScrollState, { passive: true });
 }
 
 // -----------------------------------------------------------------------------
@@ -1407,6 +1424,7 @@ document.addEventListener('DOMContentLoaded', () => {
           trackEvent('section_view', {
             section_name: entry.target.id || entry.target.className
           });
+          sectionObserver.unobserve(entry.target);
         }
       });
     }, { threshold: 0.5 });

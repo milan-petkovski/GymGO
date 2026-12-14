@@ -81,8 +81,8 @@ export default async () => {
       status: 200,
       headers: RESPONSE_HEADERS,
     });
-  } catch {
-    console.error('Supabase keep-alive check failed');
+  } catch (err) {
+    console.error('Supabase keep-alive check failed:', err?.name || 'Error', err?.message || '');
     return new Response(JSON.stringify({ ok: false }), {
       status: 500,
       headers: RESPONSE_HEADERS,

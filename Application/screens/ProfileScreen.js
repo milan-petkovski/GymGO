@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import Constants from 'expo-constants';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTopInset } from '../components/OfflineBanner';
 import MainHeader from '../components/MainHeader';
@@ -781,14 +782,6 @@ export default function ProfileScreen({ navigation }) {
   };
 
   useEffect(() => {
-    if (profile?.google_fit_connected) {
-      syncHealthConnectData(false).catch((error) => {
-        if (__DEV__) console.error('Error refreshing Health Connect data:', error);
-      });
-    }
-  }, [profile?.google_fit_connected]);
-
-  useEffect(() => {
     const unsubTabPress = navigation.addListener('tabPress', () => {
       pendingScrollTopRef.current = true;
       requestAnimationFrame(() => {
@@ -1020,12 +1013,22 @@ export default function ProfileScreen({ navigation }) {
       if (user && isNetworkError(error)) {
         const cleanFirst = editData.first_name.trim().slice(0, 60);
         const cleanLast = editData.last_name.trim().slice(0, 60);
-        await enqueueOfflineAction(user.id, 'UPDATE_PROFILE', {
+        const h = parseFloat(editData.height_cm);
+        const w = parseFloat(editData.weight_kg);
+        const rawAvatar = editData.avatar_url.trim();
+        const fallbackUpdates = {
           first_name: cleanFirst,
           last_name: cleanLast,
-        });
+          height_cm: Number.isFinite(h) && h >= 80 && h <= 260 ? h : profile?.height_cm ?? null,
+          weight_kg: Number.isFinite(w) && w >= 25 && w <= 350 ? w : profile?.weight_kg ?? null,
+          avatar_url: rawAvatar && rawAvatar.startsWith('https://') ? rawAvatar : profile?.avatar_url ?? null,
+          updated_at: new Date().toISOString(),
+        };
+        await enqueueOfflineAction(user.id, 'UPDATE_PROFILE', fallbackUpdates);
+        setProfile((prev) => (prev ? { ...prev, ...fallbackUpdates } : prev));
         showToast('Profile saved offline • Will sync when online', 'success');
         setShowEditModal(false);
+        setRefreshKey((prev) => prev + 1);
         return;
       }
       showToast(error.message || 'Could not update profile', 'error');
@@ -1127,12 +1130,10 @@ export default function ProfileScreen({ navigation }) {
   const handleSignOut = async () => {
     setShowSignOutModal(false);
 
-    if (!useNetworkStore.getState().isOnline) {
-      const online = await checkConnectivityNow(3000);
-      if (!online) {
-        showToast('You are offline. Connect to the internet to sign out.', 'error');
-        return;
-      }
+    const isOffline = !useNetworkStore.getState().isOnline && !(await checkConnectivityNow(3000));
+    if (isOffline && useNetworkStore.getState().pendingCount > 0) {
+      showToast('You have unsynced changes. Connect to the internet to sync before signing out.', 'error');
+      return;
     }
 
     const user = await getAuthenticatedUser();
@@ -1193,40 +1194,8 @@ export default function ProfileScreen({ navigation }) {
 
       const { error } = await supabase.rpc('delete_own_account');
 
-      if (error && uid) {
-        await Promise.allSettled([
-          supabase
-            .from('profiles')
-            .update({
-              first_name: 'Deleted',
-              last_name: 'User',
-              bio: null,
-              avatar_url: null,
-              phone: null,
-              emergency_contact_name: null,
-              emergency_contact_phone: null,
-              address: null,
-              city: null,
-              zip_code: null,
-              is_active: false,
-              google_fit_connected: false,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', uid),
-          supabase
-            .from('fitness_goals')
-            .update({ is_active: false, updated_at: new Date().toISOString() })
-            .eq('user_id', uid),
-          supabase
-            .from('user_integrations')
-            .update({
-              is_active: false,
-              disconnected_at: new Date().toISOString(),
-              metadata: {},
-              updated_at: new Date().toISOString(),
-            })
-            .eq('user_id', uid),
-        ]);
+      if (error) {
+        throw error;
       }
 
       await Promise.allSettled([
@@ -1236,10 +1205,10 @@ export default function ProfileScreen({ navigation }) {
       ]);
       useOnboardingStore.getState().reset();
 
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setShowDeleteAccountModal(false);
       setDeleteConfirmText('');
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     } catch (error) {
       showToast(
         isNetworkError(error)
@@ -1887,9 +1856,11 @@ export default function ProfileScreen({ navigation }) {
           </FadeInView>
 
           {/* BANNER AD BELOW HEALTH CONNECT & SMART ALERTS */}
-          <View className="px-6 mt-5">
-            <AdBanner isPremium={isPremium} />
-          </View>
+          {!isPremium && (
+            <View className="px-6 mt-5">
+              <AdBanner isPremium={isPremium} />
+            </View>
+          )}
 
           {/* PREMIUM UPGRADE BANNER */}
           {!isPremium && (
@@ -2211,9 +2182,11 @@ export default function ProfileScreen({ navigation }) {
           </FadeInView>
 
           {/* ADMOB BANNER */}
-          <View className="px-6 mt-6">
-            <AdBanner isPremium={isPremium} extraClass="mb-2" />
-          </View>
+          {!isPremium && (
+            <View className="px-6 mt-6">
+              <AdBanner isPremium={isPremium} extraClass="mb-2" />
+            </View>
+          )}
 
           {/* ACCOUNT & DATA (GOOGLE PLAY MANDATORY DELETION) */}
           <FadeInView
@@ -2285,7 +2258,9 @@ export default function ProfileScreen({ navigation }) {
               </View>
 
               <View className="items-center">
-                <Text className="text-gray-400 font-bold text-[10px] mb-1">Version 1.0.2</Text>
+                <Text className="text-gray-400 font-bold text-[10px] mb-1">
+                  Version {Constants.expoConfig?.version || '1.0.5'}
+                </Text>
                 <Text className="text-gray-400 font-bold text-[10px]">
                   Copyright 2026 milanwebportal.com
                 </Text>
@@ -2975,7 +2950,7 @@ export default function ProfileScreen({ navigation }) {
                 Delete Account Permanently
               </Text>
               <Text className="text-gray-500 text-xs text-center mt-2 leading-5 font-medium">
-                This action is irreversible. Your profile, workout sessions, personal records, nutrition logs, and body measurements will be permanently deleted.
+                This action is irreversible. Your profile, workout sessions, personal records, nutrition logs, and body measurements will be permanently deleted. If you have an active Google Play subscription, please cancel it in Google Play Store settings to stop future billing.
               </Text>
             </View>
 
