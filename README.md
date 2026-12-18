@@ -6,15 +6,17 @@
   <p><b>A high-performance fitness platform built around the Smart Algorithmic Overload Engine, 566+ food macro nutrition tracking, and real-time cloud analytics.</b></p>
 
   <h2>
+    <a href="https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo">DOWNLOAD ON GOOGLE PLAY</a>
+    &nbsp;|&nbsp;
     <a href="https://gymgo.milanwebportal.com">EXPLORE GYMGO WEBSITE</a>
   </h2>
 
   <p>
+    <a href="https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo">
+      <img src="https://img.shields.io/badge/Google_Play-Live_v1.0.6-FF5722?style=flat-square&logo=googleplay&logoColor=white" alt="Live v1.0.6 on Google Play" />
+    </a>
     <a href="https://gymgo.milanwebportal.com">
       <img src="https://img.shields.io/badge/Website-gymgo.milanwebportal.com-00c853?style=flat-square" alt="Website" />
-    </a>
-    <a href="https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo">
-      <img src="https://img.shields.io/badge/Google_Play-com.milanwebportal.gymgo-FF5722?style=flat-square&logo=googleplay&logoColor=white" alt="Google Play" />
     </a>
     <a href="https://github.com/milan-petkovski/GymGO/blob/main/LICENSE">
       <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License" />
@@ -56,7 +58,7 @@
 
 ## About GymGo
 
-**GymGo** (`com.milanwebportal.gymgo`) is an athlete-focused fitness tracking platform built to remove friction from workout logging, macro management, and systematic progressive overload. Powered by **Expo 54**, **React Native 0.81 (New Architecture)**, and **Supabase**, it pairs a responsive mobile application with a multi-page web portal compiled via **Vite 8**.
+**GymGo** (`com.milanwebportal.gymgo`, **v1.0.6** live on [Google Play](https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo)) is an athlete-focused fitness tracking platform built to remove friction from workout logging, macro management, and systematic progressive overload. Powered by **Expo 54**, **React Native 0.81 (New Architecture)**, and **Supabase**, it pairs an offline-first Android mobile application with a multi-page web portal compiled via **Vite 8**.
 
 ---
 
@@ -64,8 +66,8 @@
 
 | Platform                | Deployment State | Target Architecture                                                                                                              |
 | :---------------------- | :--------------: | :------------------------------------------------------------------------------------------------------------------------------- |
+| **Android Application** | **[Live on Google Play (v1.0.6)](https://play.google.com/store/apps/details?id=com.milanwebportal.gymgo)** | Expo 54 + React Native 0.81 (`com.milanwebportal.gymgo`) with Offline-First sync, Google Health Connect, RevenueCat + Google Play Billing, Promo Codes, and AdMob support |
 | **Official Web Portal** |     **Live**     | Static Vite 8 bundle deployed on Netlify Edge ([gymgo.milanwebportal.com](https://gymgo.milanwebportal.com))                     |
-| **Android Application** | **v1.0.6 (Google Play)** | Expo 54 + React Native 0.81 (`com.milanwebportal.gymgo`) with Offline-First sync, Google Health Connect, RevenueCat, Promo Codes, and AdMob support |
 | **iOS Application**     |     Planned      | Expo 54 universal architecture with Apple HealthKit compatibility                                                                |
 
 ---
@@ -77,8 +79,9 @@
 - **Muscle Recovery &amp; Performance Analytics**: Weekly volume distribution, muscle fatigue readiness indicators, body measurement tracking, and historical progression charts.
 - **Native HD Exercise Playback**: Smooth hardware-accelerated demonstration playback powered by `expo-video`.
 - **Offline-First Resilience &amp; Sync Queue**: Full workout logging, macro tracking, and routine execution without an active internet connection, with resilient local persistence and automatic cloud reconciliation once connectivity returns.
+- **Google Health Connect Integration**: Direct Android synchronization for daily steps, active calories burned, and distance.
 - **Real-Time Cloud Synchronization**: Profile, workout, routine, and nutrition synchronization backed by Supabase PostgreSQL, Auth, and Row Level Security (RLS), including instant in-app account deletion.
-- **Flexible Monetization &amp; Entitlements**: Integrated RevenueCat Google Play subscriptions, promotional code redemption, and Google AdMob support for free-tier users.
+- **Flexible Monetization &amp; Entitlements**: Integrated RevenueCat + Google Play Billing subscriptions, promotional code redemption, and Google AdMob support for free-tier users.
 - **Serverless Web Support &amp; Compliance**: Direct Supabase REST `support_tickets` intake on both the Support page and the floating Quick Support widget, with full Google Play Data Deletion compliance.
 
 ---
@@ -118,7 +121,8 @@ flowchart TD
 - **Progression &amp; Analytics**: Smart Algorithmic Overload Engine (double-progression, hybrid 1RM, adaptive TDEE, muscle recovery analytics)
 - **Media &amp; UI**: `expo-video`, NativeWind (Tailwind CSS), Lucide Icons
 - **State Management**: Zustand 5
-- **Monetization**: RevenueCat (`react-native-purchases`), Promo Codes, Google Mobile Ads (AdMob)
+- **Health &amp; Telemetry**: Google Health Connect (`react-native-health-connect`)
+- **Monetization**: RevenueCat (`react-native-purchases`) + Google Play Billing, Promo Codes, Google Mobile Ads (AdMob)
 - **Backend &amp; Database**: Supabase (PostgreSQL, Auth, Realtime, Row Level Security, REST `support_tickets`)
 - **Web Portal**: Vite 8, Tailwind CSS 3.4, PostCSS, GSAP 3.12, Netlify Functions
 
