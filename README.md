@@ -145,6 +145,7 @@ GymGO/
 |   |-- public/             # Static images, external analytics.js, robots.txt, sitemap.xml
 |   |-- index.html          # Main landing page
 |   |-- support.html        # Serverless support form & account deletion center
+|   |-- reset-password.html # Password recovery & Supabase auth redirect page
 |   |-- privacy.html        # Privacy Policy & Google Play Data Deletion section
 |   |-- terms.html          # Terms of Service
 |   |-- input.css           # Unified Tailwind + custom stylesheet
