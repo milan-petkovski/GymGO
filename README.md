@@ -233,7 +233,7 @@ Developed and maintained by **Milan Petkovski** (**Milan Web Portal**).
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](https://github.com/milan-petkovski/GymGO/blob/main/LICENSE).
 
 ---
 
