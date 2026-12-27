@@ -34,7 +34,7 @@ import { trackAppEvent } from '../services/analyticsService';
 
 const PRIVACY_URL = 'https://gymgo.milanwebportal.com/privacy.html';
 const TERMS_URL = 'https://gymgo.milanwebportal.com/terms.html';
-const AUTH_REDIRECT_URL = 'https://gymgo.milanwebportal.com';
+const AUTH_REDIRECT_URL = 'https://gymgo.milanwebportal.com/reset-password';
 const PENDING_VERIFY_KEY = '@gymgo_pending_signup_verify_v1';
 const PENDING_VERIFY_MAX_AGE_MS = 60 * 60 * 1000;
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;

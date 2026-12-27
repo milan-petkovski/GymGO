@@ -12,6 +12,11 @@
   directory = "Website/netlify/functions"
   node_bundler = "esbuild"
 
+[[redirects]]
+  from = "/reset-password"
+  to = "/reset-password.html"
+  status = 200
+
 [[headers]]
   for = "/*"
   [headers.values]

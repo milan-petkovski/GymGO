@@ -10,6 +10,7 @@ export default defineConfig({
         privacy: resolve(import.meta.dirname, 'privacy.html'),
         support: resolve(import.meta.dirname, 'support.html'),
         terms: resolve(import.meta.dirname, 'terms.html'),
+        resetPassword: resolve(import.meta.dirname, 'reset-password.html'),
       },
     },
   },

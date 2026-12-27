@@ -2262,7 +2262,7 @@ export default function ProfileScreen({ navigation }) {
                   Version {Constants.expoConfig?.version || '1.0.6'}
                 </Text>
                 <Text className="text-gray-400 font-bold text-[10px]">
-                  Copyright 2026 milanwebportal.com
+                  Copyright {new Date().getFullYear()} milanwebportal.com
                 </Text>
               </View>
             </View>

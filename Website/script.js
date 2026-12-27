@@ -4,8 +4,20 @@ import './input.css';
    GymGo - Animation, Support Tickets & Analytics System
    ================================================================== */
 
-const SUPABASE_TICKETS_URL = 'https://vsnvcwbltztstvagxdpe.supabase.co/rest/v1/support_tickets';
+const SUPABASE_BASE_URL = 'https://vsnvcwbltztstvagxdpe.supabase.co';
+const SUPABASE_TICKETS_URL = `${SUPABASE_BASE_URL}/rest/v1/support_tickets`;
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_jhGGofItjzp11Gt30cQ-3w_vVGjRaDS';
+
+// Forward legacy password recovery links landing on / to /reset-password.html
+(function forwardRecoveryHashIfNeeded() {
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  const path = window.location.pathname || '/';
+  const isRecovery = hash.includes('type=recovery') || search.includes('type=recovery');
+  if (isRecovery && !path.includes('reset-password')) {
+    window.location.replace(`/reset-password.html${search}${hash}`);
+  }
+})();
 
 function trackEvent(eventName, params = {}) {
   if (typeof window.gymgoTrack === 'function') {
@@ -1366,9 +1378,172 @@ function initQuickSupportWidget() {
   });
 }
 
-// Initialize support modules & icons
+// -----------------------------------------------------------------------------
+// PASSWORD RESET FORM (#resetPasswordForm on reset-password.html)
+// -----------------------------------------------------------------------------
+function initResetPasswordForm() {
+  const form = document.getElementById('resetPasswordForm');
+  if (!form) return;
+
+  const feedbackEl = document.getElementById('resetPasswordFeedback');
+  const passwordInput = document.getElementById('newPasswordInput');
+  const confirmInput = document.getElementById('confirmPasswordInput');
+  const passwordErr = document.getElementById('newPasswordError');
+  const confirmErr = document.getElementById('confirmPasswordError');
+  const submitBtn = document.getElementById('resetPasswordSubmit');
+  const submitText = document.getElementById('resetPasswordSubmitText');
+
+  const showFeedback = (type, message) => {
+    if (!feedbackEl) return;
+    feedbackEl.className = `form-feedback ${type}`;
+    feedbackEl.textContent = message;
+  };
+
+  const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+  const queryParams = new URLSearchParams(window.location.search || '');
+
+  const urlError =
+    hashParams.get('error_description') ||
+    queryParams.get('error_description') ||
+    hashParams.get('error') ||
+    queryParams.get('error');
+
+  let recoveryAccessToken = hashParams.get('access_token') || '';
+  const recoveryTokenHash = queryParams.get('token_hash') || hashParams.get('token_hash') || '';
+  const recoveryType = (hashParams.get('type') || queryParams.get('type') || '').toLowerCase();
+
+  // Scrub recovery credentials from URL immediately so they never remain in browser history
+  if (window.location.hash || window.location.search) {
+    try {
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch {
+      // Ignore history API restrictions
+    }
+  }
+
+  if (urlError) {
+    showFeedback(
+      'error',
+      `${urlError.replace(/\+/g, ' ')}. Please request a new password reset link from the GymGo app.`
+    );
+    if (submitBtn) submitBtn.disabled = true;
+    return;
+  }
+
+  if (!recoveryAccessToken && !recoveryTokenHash) {
+    showFeedback(
+      'error',
+      'This password reset link is missing or expired. Open the GymGo mobile app and tap "Forgot Password" to request a fresh link.'
+    );
+    if (submitBtn) submitBtn.disabled = true;
+    return;
+  }
+
+  if (recoveryType && recoveryType !== 'recovery') {
+    showFeedback('error', 'Invalid password recovery link type.');
+    if (submitBtn) submitBtn.disabled = true;
+    return;
+  }
+
+  const validateFields = () => {
+    const pw = passwordInput ? passwordInput.value : '';
+    const confirm = confirmInput ? confirmInput.value : '';
+    const pwValid = pw.length >= 8;
+    const matchValid = pwValid && confirm === pw;
+
+    if (passwordErr) passwordErr.classList.toggle('visible', !pwValid);
+    if (confirmErr) confirmErr.classList.toggle('visible', pwValid && !matchValid);
+    return pwValid && matchValid;
+  };
+
+  passwordInput?.addEventListener('input', () => {
+    if (passwordErr?.classList.contains('visible')) validateFields();
+  });
+  confirmInput?.addEventListener('input', () => {
+    if (confirmErr?.classList.contains('visible')) validateFields();
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!validateFields()) return;
+
+    const newPassword = passwordInput.value;
+    if (submitBtn) submitBtn.disabled = true;
+    if (submitText) submitText.textContent = 'Updating...';
+
+    try {
+      let tokenToUse = recoveryAccessToken;
+
+      if (!tokenToUse && recoveryTokenHash) {
+        const verifyRes = await fetch(`${SUPABASE_BASE_URL}/auth/v1/verify`, {
+          method: 'POST',
+          headers: {
+            apikey: SUPABASE_PUBLISHABLE_KEY,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            token_hash: recoveryTokenHash,
+            type: 'recovery',
+          }),
+        });
+        const verifyJson = await verifyRes.json().catch(() => ({}));
+        if (!verifyRes.ok || !verifyJson?.access_token) {
+          throw new Error(
+            verifyJson?.error_description ||
+              verifyJson?.msg ||
+              'Reset link expired. Please request a new link in the GymGo app.'
+          );
+        }
+        tokenToUse = verifyJson.access_token;
+      }
+
+      const updateRes = await fetch(`${SUPABASE_BASE_URL}/auth/v1/user`, {
+        method: 'PUT',
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${tokenToUse}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ password: newPassword }),
+      });
+
+      const updateJson = await updateRes.json().catch(() => ({}));
+      if (!updateRes.ok) {
+        throw new Error(
+          updateJson?.msg ||
+            updateJson?.error_description ||
+            updateJson?.message ||
+            'Could not update password. Your reset link may have expired.'
+        );
+      }
+
+      recoveryAccessToken = '';
+      form.reset();
+      form.style.display = 'none';
+      showFeedback(
+        'success',
+        'Your password has been updated successfully! You can now open the GymGo mobile app and sign in with your new password.'
+      );
+    } catch (err) {
+      showFeedback(
+        'error',
+        err?.message || 'Unable to update password. Please request a new reset link in the GymGo app.'
+      );
+      if (submitBtn) submitBtn.disabled = false;
+      if (submitText) submitText.textContent = 'Update Password';
+    }
+  });
+}
+
+// Dynamic copyright year across all pages
+document.querySelectorAll('[data-current-year]').forEach((el) => {
+  el.textContent = String(new Date().getFullYear());
+});
+
+// Initialize support, reset-password modules & icons
 initMainSupportForm();
 initQuickSupportWidget();
+initResetPasswordForm();
 
 if (typeof lucide !== 'undefined') {
   lucide.createIcons();
